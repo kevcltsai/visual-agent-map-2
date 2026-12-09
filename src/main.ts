@@ -1,6 +1,7 @@
 import { Plugin, ItemView, WorkspaceLeaf, Notice, TFile } from "obsidian";
 import { createMap, applyCommand, type TopicMap } from "./domain/map";
 import { readLegacyMap, type LegacyDocument } from "./adapters/legacy-map";
+import { guardedLegacyWrite, type LegacyEdit } from "./adapters/legacy-edit";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -25,11 +26,29 @@ class MapView extends ItemView {
     }
   }
 
+  private async editLegacy(edit: LegacyEdit): Promise<void> {
+    if (!this.legacyPath || !this.legacy) return;
+    const file = this.app.vault.getAbstractFileByPath(this.legacyPath);
+    if (!(file instanceof TFile)) { new Notice("Map file no longer exists"); return; }
+    try {
+      const next = await guardedLegacyWrite(
+        () => this.app.vault.read(file),
+        text => this.app.vault.modify(file, text),
+        this.legacy.original,
+        edit
+      );
+      this.legacy = readLegacyMap(next);
+      this.render();
+    } catch (error) {
+      new Notice("Map not saved: " + String(error));
+    }
+  }
+
   private render(): void {
     this.contentEl.empty();
     const root = this.contentEl.createDiv({ cls: "vam2-root" });
     root.createEl("h2", { text: "VAM 2.0 · Experimental" });
-    root.createEl("p", { text: "Read-only legacy inspection. No changes are written to your vault.", cls: "vam2-muted" });
+    root.createEl("p", { text: "Legacy maps are loaded without migration. Changes require confirmation and reject concurrent edits.", cls: "vam2-muted" });
     const maps = this.app.vault.getMarkdownFiles().filter(file => file.name === "Map.md");
     const selector = root.createEl("select");
     selector.createEl("option", { text: "Select an existing Map.md", value: "" });
@@ -42,7 +61,7 @@ class MapView extends ItemView {
 
     if (this.legacy) {
       root.createEl("h3", { text: this.legacy.map.title });
-      root.createEl("p", { text: this.legacy.map.nodes.length + " topics · read only" });
+      root.createEl("p", { text: this.legacy.map.nodes.length + " topics · select a card to move or collapse. Changes are saved only after confirmation." });
       const viewport = root.createDiv({ cls: "vam2-canvas-viewport" });
       const canvas = viewport.createDiv({ cls: "vam2-canvas" });
       const nodes = this.legacy.map.nodes;
@@ -77,6 +96,13 @@ class MapView extends ItemView {
         card.style.top = (node.y - minY + 40) + "px";
         card.createEl("strong", { text: node.path.split("/").pop()?.replace(/\\.md$/i, "") || node.id });
         card.createEl("small", { text: node.id });
+        const actions = card.createDiv({ cls: "vam2-card-actions" });
+        actions.createEl("button", { text: node.collapsed ? "Expand" : "Collapse" }).addEventListener("click", () => {
+          if (window.confirm("Save collapse state to Map.md?")) void this.editLegacy({ type: "collapse", id: node.id, collapsed: !node.collapsed });
+        });
+        actions.createEl("button", { text: "Move →" }).addEventListener("click", () => {
+          if (window.confirm("Move this topic 80px right and save Map.md?")) void this.editLegacy({ type: "move", id: node.id, x: node.x + 80, y: node.y });
+        });
       }
       root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
         this.legacy = null; this.legacyPath = null; this.render();
