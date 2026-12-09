@@ -61,6 +61,13 @@ class MapView extends ItemView {
 
     if (this.legacy) {
       root.createEl("h3", { text: this.legacy.map.title });
+      const titleRow = root.createDiv({ cls: "vam2-title-editor" });
+      const titleInput = titleRow.createEl("input", { type: "text", value: this.legacy.map.title });
+      titleRow.createEl("button", { text: "Rename map" }).addEventListener("click", () => {
+        if (titleInput.value.trim() && window.confirm("Save new map title to Map.md?")) {
+          void this.editLegacy({ type: "rename-map", title: titleInput.value });
+        }
+      });
       root.createEl("p", { text: this.legacy.map.nodes.length + " topics · select a card to move or collapse. Changes are saved only after confirmation." });
       const viewport = root.createDiv({ cls: "vam2-canvas-viewport" });
       const canvas = viewport.createDiv({ cls: "vam2-canvas" });
