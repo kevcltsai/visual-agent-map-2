@@ -33,7 +33,7 @@ test("reject cyclic and ambiguous documents", () => {
 });
 
 test("upstream map without viewport receives non-destructive in-memory default", () => {
-  const original = fixture("taiwan-travel");
+  const original = fixture("taiwan-travel").replace(/,?\s*"viewport": \{[^}]+\},?/, ",");
   const result = readLegacyMap(original);
   assert.deepEqual(JSON.parse(JSON.stringify(result.map.viewport)), { x: 40, y: 40, zoom: 1 });
   assert.equal(result.original, original);
@@ -42,5 +42,5 @@ test("upstream map without viewport receives non-destructive in-memory default",
 test("reject invalid viewport and malformed JSON", () => {
   const original = fixture("sharing");
   assert.throws(() => readLegacyMap(original.replace('"zoom": 1', '"zoom": -1')), /Invalid viewport/);
-  assert.throws(() => readLegacyMap(original.replace('"version": 1', '"version": ???')), SyntaxError);
+  assert.throws(() => readLegacyMap(original.replace('"version": 1', '"version": ???')), error => error?.name === "SyntaxError");
 });
