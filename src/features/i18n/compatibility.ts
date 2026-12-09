@@ -1,6 +1,9 @@
 /** Compatibility lane strings (backup browser, map picker). Same keys and placeholders in every locale. */
 export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> = {
   en: {
+    "compatibility.backup.noMap": "Open a map before restoring a backup",
+    "compatibility.backup.busy": "The map is saving; try again in a moment",
+    "compatibility.backup.changed": "The backup or map changed since the list was shown; nothing was restored",
     "compatibility.backup.title": "Restore backup",
     "compatibility.backup.placeholder": "Choose a backup to restore",
     "compatibility.backup.none": "No backups found for {map}",
@@ -15,6 +18,9 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "compatibility.map.legacy": "{title} (VAM 1.x)",
   },
   "zh-TW": {
+    "compatibility.backup.noMap": "請先開啟地圖再還原備份",
+    "compatibility.backup.busy": "地圖正在儲存，請稍後再試",
+    "compatibility.backup.changed": "清單顯示後備份或地圖已變更；未還原任何內容",
     "compatibility.backup.title": "還原備份",
     "compatibility.backup.placeholder": "選擇要還原的備份",
     "compatibility.backup.none": "找不到 {map} 的備份",
@@ -29,6 +35,9 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "compatibility.map.legacy": "{title}（VAM 1.x）",
   },
   "zh-CN": {
+    "compatibility.backup.noMap": "请先打开地图再还原备份",
+    "compatibility.backup.busy": "地图正在保存，请稍后再试",
+    "compatibility.backup.changed": "列表显示后备份或地图已更改；未还原任何内容",
     "compatibility.backup.title": "还原备份",
     "compatibility.backup.placeholder": "选择要还原的备份",
     "compatibility.backup.none": "找不到 {map} 的备份",
@@ -43,3 +52,12 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "compatibility.map.legacy": "{title}（VAM 1.x）",
   },
 };
+
+export type CompatibilityLocale = keyof typeof messages;
+
+/** Formats a compatibility string; unknown locales fall back to English, unknown keys to the key itself. */
+export function compatibilityText(locale: string, key: string, params: Readonly<Record<string, string | number>> = {}): string {
+  const table = (messages as Record<string, Record<string, string>>)[locale] ?? messages.en;
+  const template = table[key] ?? messages.en[key] ?? key;
+  return template.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));
+}

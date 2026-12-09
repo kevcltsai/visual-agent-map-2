@@ -48,3 +48,100 @@ export async function browseBackups(mapPath: string, allPaths: readonly string[]
 export function restorableBackups(entries: readonly BackupEntry[]): BackupEntry[] {
   return entries.filter(e => e.valid);
 }
+
+/**
+ * DATA-02 restore flow (pure; the Obsidian modal in `src/ui/backup-picker.ts` only renders the
+ * entries and forwards the chosen one here). Safety contract:
+ * - never writes anything itself; the only write is `controller.restore(text)`, which goes
+ *   through MapSession (verified backup → compare-and-swap → one undo entry);
+ * - backup files are only read, never modified or deleted;
+ * - nothing happens without an open map, while the controller is busy, for an invalid entry,
+ *   when the backup or the open map changed since the list was built, or without consent.
+ */
+export interface RestoreTarget {
+  readonly busy: boolean;
+  restore(backupText: string): Promise<boolean>;
+}
+
+export interface BackupRestoreDeps {
+  mapPath(): string | null;
+  controller(): RestoreTarget | null;
+  listPaths(): string[];
+  read(path: string): Promise<string>;
+  confirm(message: string): Promise<boolean>;
+  notify(msg: string): void;
+  /** Formats a `compatibility.backup.*` string; defaults to the raw key. */
+  text?(key: string, params?: Readonly<Record<string, string | number>>): string;
+}
+
+export type BackupListing =
+  | { kind: "no-map" }
+  | { kind: "busy" }
+  | { kind: "empty"; mapPath: string }
+  | { kind: "ok"; mapPath: string; entries: BackupEntry[]; texts: ReadonlyMap<string, string> };
+
+export type RestoreOutcome =
+  | { kind: "no-map" } | { kind: "busy" } | { kind: "invalid" } | { kind: "changed" }
+  | { kind: "cancelled" } | { kind: "restored" } | { kind: "refused" };
+
+const say = (deps: BackupRestoreDeps, key: string, params?: Readonly<Record<string, string | number>>) =>
+  deps.notify(deps.text ? deps.text(key, params) : key);
+
+/** Builds the picker list for the open map. Remembers the exact bytes each entry was validated with. */
+export async function listBackupsForRestore(deps: BackupRestoreDeps): Promise<BackupListing> {
+  const mapPath = deps.mapPath();
+  const controller = deps.controller();
+  if (!mapPath || !controller) { say(deps, "compatibility.backup.noMap"); return { kind: "no-map" }; }
+  if (controller.busy) { say(deps, "compatibility.backup.busy"); return { kind: "busy" }; }
+  const texts = new Map<string, string>();
+  const entries = await browseBackups(mapPath, deps.listPaths(), async p => {
+    const t = await deps.read(p);
+    texts.set(p, t);
+    return t;
+  });
+  if (entries.length === 0) { say(deps, "compatibility.backup.none", { map: mapPath }); return { kind: "empty", mapPath }; }
+  return { kind: "ok", mapPath, entries, texts };
+}
+
+/** Label for one picker row (invalid rows are shown but marked as not restorable). */
+export function backupEntryLabel(entry: BackupEntry, text: BackupRestoreDeps["text"]): string {
+  const fmt = text ?? ((k: string) => k);
+  return entry.valid
+    ? fmt("compatibility.backup.entry", { takenAt: entry.takenAt, count: entry.nodeCount ?? 0 })
+    : fmt("compatibility.backup.invalid", { takenAt: entry.takenAt });
+}
+
+/** Restores one listed entry after explicit consent, through the controller only. */
+export async function restoreListedBackup(deps: BackupRestoreDeps, listing: BackupListing, entry: BackupEntry): Promise<RestoreOutcome> {
+  if (listing.kind !== "ok") return { kind: "no-map" };
+  if (!entry.valid || !listing.entries.some(e => e.path === entry.path && e.valid)) {
+    say(deps, "compatibility.backup.refused", { reason: entry.error ?? "invalid backup" });
+    return { kind: "invalid" };
+  }
+  const guard = (): RestoreOutcome | null => {
+    const c = deps.controller();
+    if (!c || deps.mapPath() === null) { say(deps, "compatibility.backup.noMap"); return { kind: "no-map" }; }
+    if (deps.mapPath() !== listing.mapPath) { say(deps, "compatibility.backup.changed"); return { kind: "changed" }; }
+    if (c.busy) { say(deps, "compatibility.backup.busy"); return { kind: "busy" }; }
+    return null;
+  };
+  const early = guard();
+  if (early) return early;
+  if (!(await deps.confirm(fmtText(deps, "compatibility.backup.confirm", { takenAt: entry.takenAt })))) return { kind: "cancelled" };
+  const late = guard();
+  if (late) return late;
+  let text: string;
+  try { text = await deps.read(entry.path); } catch { say(deps, "compatibility.backup.changed"); return { kind: "changed" }; }
+  if (text !== listing.texts.get(entry.path)) { say(deps, "compatibility.backup.changed"); return { kind: "changed" }; }
+  try { readLegacyMap(text); } catch (error) {
+    say(deps, "compatibility.backup.refused", { reason: error instanceof Error ? error.message : String(error) });
+    return { kind: "invalid" };
+  }
+  const ok = await deps.controller()!.restore(text);
+  if (ok) { say(deps, "compatibility.backup.restored", { takenAt: entry.takenAt }); return { kind: "restored" }; }
+  return { kind: "refused" };
+}
+
+function fmtText(deps: BackupRestoreDeps, key: string, params: Readonly<Record<string, string | number>>): string {
+  return deps.text ? deps.text(key, params) : key;
+}
