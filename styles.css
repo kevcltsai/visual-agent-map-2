@@ -8,3 +8,6 @@
 .vam2-topic-card { position: absolute; box-sizing: border-box; width: 240px; min-height: 60px; padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); box-shadow: var(--shadow-s); overflow-wrap: anywhere; }
 .vam2-topic-card strong { display: block; }
 .vam2-topic-card small { display: block; margin-top: 5px; color: var(--text-muted); }
+
+.vam2-card-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.vam2-card-actions button { font-size: 11px; padding: 3px 6px; }
