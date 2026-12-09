@@ -5,9 +5,9 @@ import { transformSync } from "esbuild";
 import vm from "node:vm";
 const source = readFileSync(new URL("../src/domain/map.ts", import.meta.url), "utf8");
 const compiled = transformSync(source, { loader: "ts", format: "cjs" }).code;
-const exports = {};
-vm.runInNewContext(compiled, { exports });
-const { createMap, applyCommand } = exports;
+const module = { exports: {} };
+vm.runInNewContext(compiled, { module, exports: module.exports });
+const { createMap, applyCommand } = module.exports;
 test("create and rename topic without mutating prior snapshot", () => {
   const empty = createMap("m", "Map");
   const one = applyCommand(empty, { type: "add-topic", id: "a", title: "A", parentId: null });
