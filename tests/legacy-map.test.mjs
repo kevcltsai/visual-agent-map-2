@@ -31,3 +31,16 @@ test("reject cyclic and ambiguous documents", () => {
   assert.throws(() => readLegacyMap(original.replace('"parentId": null', '"parentId": "rich"')), /Parent cycle/);
   assert.throws(() => readLegacyMap(original + "\n" + original), /exactly one/);
 });
+
+test("upstream map without viewport receives non-destructive in-memory default", () => {
+  const original = fixture("taiwan-travel");
+  const result = readLegacyMap(original);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.map.viewport)), { x: 40, y: 40, zoom: 1 });
+  assert.equal(result.original, original);
+  assert.equal(original.includes('"viewport"'), false);
+});
+test("reject invalid viewport and malformed JSON", () => {
+  const original = fixture("sharing");
+  assert.throws(() => readLegacyMap(original.replace('"zoom": 1', '"zoom": -1')), /Invalid viewport/);
+  assert.throws(() => readLegacyMap(original.replace('"version": 1', '"version": ???')), SyntaxError);
+});
