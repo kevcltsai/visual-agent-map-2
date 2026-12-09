@@ -4,26 +4,31 @@ import { readLegacyMap, type LegacyMap, type LegacyNode } from "./legacy-map";
 export type LegacyEdit =
   | { type: "move"; id: string; x: number; y: number }
   | { type: "collapse"; id: string; collapsed: boolean }
-  | { type: "reparent"; id: string; parentId: string | null };
+  | { type: "reparent"; id: string; parentId: string | null }
+  | { type: "rename-map"; title: string };
 
 function finite(value: number): boolean { return Number.isFinite(value); }
 
 export function patchLegacyMap(original: string, edit: LegacyEdit): string {
   const parsed = readLegacyMap(original);
   const nodes: LegacyNode[] = parsed.map.nodes.map(node => ({ ...node }));
-  const target = nodes.find(node => node.id === edit.id);
-  if (!target) throw new Error("Missing topic");
+  const target = edit.type === "rename-map" ? undefined : nodes.find(node => node.id === edit.id);
+  if (edit.type !== "rename-map" && !target) throw new Error("Missing topic");
   if (edit.type === "move") {
     if (!finite(edit.x) || !finite(edit.y)) throw new Error("Invalid coordinates");
-    target.x = edit.x; target.y = edit.y;
+    target!.x = edit.x; target!.y = edit.y;
   } else if (edit.type === "collapse") {
-    target.collapsed = edit.collapsed;
-  } else {
+    target!.collapsed = edit.collapsed;
+  } else if (edit.type === "reparent") {
     if (edit.parentId === edit.id) throw new Error("Parent cycle");
     if (edit.parentId !== null && !nodes.some(node => node.id === edit.parentId)) throw new Error("Missing parent");
-    target.parentId = edit.parentId;
+    target!.parentId = edit.parentId;
   }
   const updated: LegacyMap = { ...parsed.map, nodes };
+  if (edit.type === "rename-map") {
+    if (!edit.title.trim()) throw new Error("Invalid map title");
+    updated.title = edit.title.trim();
+  }
   // Validate all invariants before returning anything to the caller.
   const block = /^\x60{3}agent-map[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gm;
   const matches = [...original.matchAll(block)];
