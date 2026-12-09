@@ -89,13 +89,17 @@ export function branchNodeIds(nodes: readonly LegacyNode[], rootId: string): str
   return out;
 }
 
-export function startBranchResearch(deps: ResearchDeps, rootNodeId: string): ResearchRun | null {
+/** `only` (optional) restricts the run to these node ids within the branch (e.g. nodes just created by the issue tree). */
+export function startBranchResearch(deps: ResearchDeps, rootNodeId: string, only?: readonly string[]): ResearchRun | null {
   const { access, t } = deps;
   const doc = access.doc(), mapPath = access.mapPath(), controller = access.controller();
   if (!doc || !mapPath || !controller) { access.notify(t("noMap")); return null; }
   if (controller.busy) { access.notify(t("busy")); return null; }
   const nodes = doc.map.nodes;
-  const branch = branchNodeIds(nodes, rootNodeId).filter(id => !isResearchNotePath(nodes.find(n => n.id === id)!.path));
+  const allow = only ? new Set(only) : null;
+  const branch = branchNodeIds(nodes, rootNodeId)
+    .filter(id => !allow || allow.has(id))
+    .filter(id => !isResearchNotePath(nodes.find(n => n.id === id)!.path));
   if (branch.length === 0) { access.notify(t("noSelection")); return null; }
   const provider = deps.provider();
   if (!provider) { access.notify(t("noProvider")); return null; }
