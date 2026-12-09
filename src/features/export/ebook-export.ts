@@ -12,6 +12,17 @@ export interface EbookExportOptions {
   readonly toc?: boolean;
   /** Accessible label/heading for the contents (default "Contents"). */
   readonly tocLabel?: string;
+  /** BOOK-05: optional cover page (HTML-escaped) shown before the first page. */
+  readonly cover?: { readonly title: string; readonly subtitle?: string };
+  /** BOOK-05: remember the reading position in localStorage (default true). Storage errors are ignored. */
+  readonly rememberPosition?: boolean;
+}
+
+/** FNV-1a 32-bit hex hash; used as the reading-position storage key so no title text is stored as a key. */
+export function bookPositionKey(title: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < title.length; i++) { h ^= title.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return "vam-book-pos-" + h.toString(16).padStart(8, "0");
 }
 
 /** Nested contents: chapter entries hold their pages; pages nest by relative depth. Pure, escaped. */
@@ -51,15 +62,16 @@ function paragraphs(text: string): string {
 }
 
 // Static inline script: no data is interpolated into it; it only reads the DOM.
-const SCRIPT = `(function(){var p=[].slice.call(document.querySelectorAll('.vam-page')),i=0,n=document.getElementById('vam-pos'),
+const SCRIPT = `(function(){var m0=document.querySelector?document.querySelector('main'):null,K=m0&&m0.getAttribute('data-position-key'),p=[].slice.call(document.querySelectorAll('.vam-page')),i=0,n=document.getElementById('vam-pos'),
 pv=document.getElementById('vam-prev'),nx=document.getElementById('vam-next');
 function go(k){if(!p.length)return;i=Math.max(0,Math.min(p.length-1,k));p.forEach(function(e,j){e.hidden=j!==i;e.setAttribute('aria-hidden',j!==i?'true':'false')});
-n.textContent=(i+1)+' / '+p.length;pv.disabled=i===0;nx.disabled=i===p.length-1;try{history.replaceState(null,'','#p'+(i+1))}catch(e){}}
+n.textContent=(i+1)+' / '+p.length;pv.disabled=i===0;nx.disabled=i===p.length-1;try{history.replaceState(null,'','#p'+(i+1))}catch(e){}if(K){try{localStorage.setItem(K,String(i))}catch(e){}}}
 pv.addEventListener('click',function(){go(i-1)});nx.addEventListener('click',function(){go(i+1)});
 document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key==='PageDown'||e.key===' '){e.preventDefault();go(i+1)}
 else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();go(i-1)}else if(e.key==='Home'){go(0)}else if(e.key==='End'){go(p.length-1)}});
 function h(){var m=/^#p(\\d+)$/.exec(location.hash);return m?parseInt(m[1],10)-1:-1}
-if(typeof window!=='undefined')window.addEventListener('hashchange',function(){var k=h();if(k>=0&&k!==i)go(k)});go(Math.max(0,h()))})();`;
+function saved(){if(!K)return -1;try{var v=parseInt(localStorage.getItem(K)||'',10);return isNaN(v)?-1:v}catch(e){return -1}}
+if(typeof window!=='undefined')window.addEventListener('hashchange',function(){var k=h();if(k>=0&&k!==i)go(k)});var s0=h();go(Math.max(0,s0>=0?s0:saved()))})();`;
 
 /**
  * Renders a picture book as a single self-contained HTML ebook with page-turn navigation
@@ -83,6 +95,10 @@ export function exportEbookHtml(book: PictureBook, options: EbookExportOptions =
 ${chapter}<h2>${escapeHtml(p.heading)}</h2>${img}${paragraphs(p.text)}
 </section>`;
   }).join("\n");
+  const cover = options.cover && typeof options.cover.title === "string" && options.cover.title.trim()
+    ? `<section class="vam-cover"><h1>${escapeHtml(options.cover.title)}</h1>${options.cover.subtitle ? `<p class="vam-subtitle">${escapeHtml(options.cover.subtitle)}</p>` : ""}</section>\n`
+    : "";
+  const posKey = options.rememberPosition === false ? "" : ` data-position-key="${bookPositionKey(book.title)}"`;
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
@@ -97,9 +113,9 @@ nav{position:sticky;bottom:0;display:flex;gap:1rem;justify-content:center;align-
 button{font-size:1rem;padding:.4rem 1rem}@media print{nav{display:none}.vam-page{display:block!important;break-after:page}}</style>
 </head>
 <body>
-<header><h1>${title}</h1></header>
+${cover}<header><h1>${title}</h1></header>
 ${options.toc ? renderEbookToc(book, options.tocLabel) : ""}
-<main data-map-id="${escapeHtml(book.mapId)}">
+<main data-map-id="${escapeHtml(book.mapId)}"${posKey}>
 ${pages}
 </main>
 <nav aria-label="Pages"><button type="button" id="vam-prev" aria-label="Previous page">&larr;</button><span id="vam-pos" aria-live="polite"></span><button type="button" id="vam-next" aria-label="Next page">&rarr;</button></nav>

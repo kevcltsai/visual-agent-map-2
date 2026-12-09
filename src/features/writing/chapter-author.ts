@@ -106,3 +106,32 @@ export function chapterTextMap(chapters: readonly AuthoredChapter[]): Record<str
   for (const c of chapters) text[c.topicId] = c.markdown;
   return text;
 }
+
+export type RerunStatus = "replaced" | "failed" | "cancelled" | "invalid";
+
+/**
+ * BOOK-04: regenerates exactly one authored chapter section (by index) with the provider.
+ * Returns a new array; every other entry is the identical object. On provider failure, empty
+ * output, cancellation, a missing provider or an out-of-range index the previous text is kept.
+ */
+export async function rerunChapter(sources: readonly ChapterSource[], chapters: readonly AuthoredChapter[], index: number,
+  provider: AgentProvider | null, opts: Omit<AuthorOptions, "concurrency" | "onProgress"> = {}): Promise<{ chapters: AuthoredChapter[]; status: RerunStatus }> {
+  const copy = chapters.slice();
+  const prev = chapters[index];
+  if (!Number.isInteger(index) || !prev) return { chapters: copy, status: "invalid" };
+  const src = sources.find(s => s.topicId === prev.topicId) ?? { topicId: prev.topicId, title: prev.title, noteText: null };
+  const { signal } = opts;
+  if (signal?.aborted) return { chapters: copy, status: "cancelled" };
+  if (!provider) return { chapters: copy, status: "failed" };
+  try {
+    const { system, prompt } = buildChapterPrompt(opts.outlineTitle ?? "", src, opts.language, opts.maxNoteChars);
+    const res = await provider.complete({ system, prompt, signal });
+    if (signal?.aborted) return { chapters: copy, status: "cancelled" };
+    const text = cleanChapterText(typeof res?.text === "string" ? res.text : "");
+    if (!text) return { chapters: copy, status: "failed" };
+    copy[index] = { topicId: prev.topicId, title: prev.title, markdown: text, origin: "provider" };
+    return { chapters: copy, status: "replaced" };
+  } catch (e) {
+    return { chapters: copy, status: isAbort(e, signal) ? "cancelled" : "failed" };
+  }
+}

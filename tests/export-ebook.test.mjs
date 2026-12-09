@@ -73,3 +73,57 @@ test("page-turn script runs against a minimal DOM", () => {
   doc.listeners.keydown({ key: "ArrowRight", preventDefault() {} });
   assert.equal(pos.textContent, "2 / 3");
 });
+
+test("BOOK-05 cover title is escaped and optional", () => {
+  const html = exportEbookHtml(book, { cover: { title: "<script>alert(2)</script>", subtitle: "a & b" } });
+  assert.ok(!html.includes("<script>alert(2)"));
+  assert.match(html, /class="vam-cover"><h1>&lt;script&gt;alert\(2\)&lt;\/script&gt;<\/h1><p class="vam-subtitle">a &amp; b<\/p>/);
+  assert.ok(!exportEbookHtml(book).includes("vam-cover"));
+  assert.equal((html.match(/<script>/g) ?? []).length, 1);
+  assert.ok(!/https?:\/\//.test(html.replace(/https:\/\/evil[^"]*/g, "")));
+});
+
+function runScript(html, { hash = "", storage, withMain = true } = {}) {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  const key = /data-position-key="([^"]+)"/.exec(html)?.[1] ?? null;
+  const mk = () => ({ hidden: false, disabled: false, textContent: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } });
+  const pages = [mk(), mk(), mk()], prev = mk(), next = mk(), pos = mk(), doc = mk();
+  doc.querySelectorAll = () => pages;
+  if (withMain) doc.querySelector = () => ({ getAttribute: k => (k === "data-position-key" ? key : null) });
+  doc.getElementById = id => ({ "vam-prev": prev, "vam-next": next, "vam-pos": pos })[id];
+  new Function("document", "location", "history", "localStorage", script)(doc, { hash }, { replaceState() {} }, storage);
+  return { pos, next, key };
+}
+
+test("BOOK-05 reading position is remembered per book title", () => {
+  const html = exportEbookHtml(book);
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const a = runScript(html, { storage });
+  assert.match(a.key, /^vam-book-pos-[0-9a-f]{8}$/);
+  assert.ok(!a.key.includes("Tale"));
+  a.next.listeners.click();
+  a.next.listeners.click();
+  assert.equal(store.get(a.key), "2");
+  assert.equal(runScript(html, { storage }).pos.textContent, "3 / 3");
+  assert.equal(runScript(html, { storage, hash: "#p1" }).pos.textContent, "1 / 3", "explicit hash wins");
+  const other = exportEbookHtml({ ...book, title: "Other" });
+  assert.notEqual(/data-position-key="([^"]+)"/.exec(other)[1], a.key);
+});
+
+test("BOOK-05 reading position degrades when storage throws or is disabled", () => {
+  const throwing = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  const r = runScript(exportEbookHtml(book), { storage: throwing });
+  assert.equal(r.pos.textContent, "1 / 3");
+  r.next.listeners.click();
+  assert.equal(r.pos.textContent, "2 / 3");
+  assert.equal(runScript(exportEbookHtml(book), { storage: undefined }).pos.textContent, "1 / 3");
+  const off = exportEbookHtml(book, { rememberPosition: false });
+  assert.ok(!/data-position-key="/.test(off));
+  let wrote = false;
+  const s = { getItem: () => "2", setItem: () => { wrote = true; } };
+  const r2 = runScript(off, { storage: s });
+  assert.equal(r2.pos.textContent, "1 / 3");
+  r2.next.listeners.click();
+  assert.equal(wrote, false);
+});
