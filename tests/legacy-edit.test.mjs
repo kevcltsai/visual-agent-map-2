@@ -50,3 +50,9 @@ test("add node rejects duplicates and unknown parents", () => {
   assert.throws(() => patchLegacyMap(fixture, { ...base, id: "root" }), /duplicate/);
   assert.throws(() => patchLegacyMap(fixture, { ...base, parentId: "missing" }), /Missing parent/);
 });
+
+test("reparent preserves graph validity and rejects descendants", () => {
+  const changed = patchLegacyMap(fixture, { type: "reparent", id: "rich", parentId: "links" });
+  assert.match(changed, /"id": "rich",[\s\S]*?"parentId": "links"/);
+  assert.throws(() => patchLegacyMap(changed, { type: "reparent", id: "links", parentId: "rich" }), /Parent cycle/);
+});
