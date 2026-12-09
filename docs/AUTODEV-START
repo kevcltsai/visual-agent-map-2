@@ -1,2 +1,3 @@
-Authorized budget campaign 2026-12-09 — wave 002, event-driven bootstrap.
-Prior wave 001 completed successfully: 103 tests, typecheck and build pass. Continue from autodev/integration and PR #3 under the existing US$100 cumulative / US$5 per wave reservation envelope. Prioritize real provider and usable UI wiring; maintain all 100% acceptance requirements. On successful integration, the event-driven controller dispatches the next wave when all continuation gates pass.
+Authorized budget campaign 2026-12-09 — wave 008, recover previously tested lane artifacts.
+RECOVER_RUN=48275462968
+Expected base 1f4baef816fbc51f2a20df47fda81efc6e5e0466. Wave 07 integration reached its tool-turn limit. Reuse all four patches and technical spec; no paid replay of planner or lanes. Reserve US$5 as usual, integration CLI cap US$2.50, continue only after full verification and publication. No change to authorized US$100 or 100% acceptance target.
