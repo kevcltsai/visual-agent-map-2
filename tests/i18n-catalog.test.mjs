@@ -32,7 +32,12 @@ test("resolveLocale maps Obsidian language codes and defaults to English", () =>
   assert.equal(I.resolveLocale("zh-Hant-TW"), "zh-TW");
   assert.equal(I.resolveLocale("zh-HK"), "zh-TW");
   assert.equal(I.resolveLocale("en"), "en");
-  assert.equal(I.resolveLocale("zh"), "en"); // Simplified Chinese not yet translated
+  assert.equal(I.resolveLocale("zh"), "zh-CN"); // Obsidian's Simplified Chinese code
+  assert.equal(I.resolveLocale("zh-CN"), "zh-CN");
+  assert.equal(I.resolveLocale("zh-Hans"), "zh-CN");
+  assert.equal(I.resolveLocale("zh_Hans_SG"), "zh-CN");
+  assert.ok(I.SUPPORTED_LOCALES.includes("zh-CN"));
+  assert.equal(I.translate("zh-CN", "history.undo"), "撤销");
   assert.equal(I.resolveLocale(null), "en");
   assert.equal(I.resolveLocale(undefined), "en");
   assert.equal(I.resolveLocale("fr"), "en");

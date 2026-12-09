@@ -80,14 +80,49 @@ const zhTW: Catalog = {
   "ribbon.open": "開啟 VAM 2.0"
 };
 
-export type Locale = "en" | "zh-TW";
-export const SUPPORTED_LOCALES: readonly Locale[] = ["en", "zh-TW"];
-export const CATALOGS: Readonly<Record<Locale, Partial<Catalog>>> = { en, "zh-TW": zhTW };
+const zhCN: Catalog = {
+  "view.title": "VAM 2.0",
+  "view.legacyIntro": "旧版思维导图以不转换的方式载入。变更需要确认，且会拒绝同时进行的编辑。",
+  "map.select": "选择现有的 Map.md",
+  "map.reload": "从仓库重新载入",
+  "map.close": "关闭预览",
+  "map.rename": "重命名思维导图",
+  "map.renameConfirm": "将新的思维导图标题保存到 Map.md？",
+  "history.undo": "撤销",
+  "history.redo": "重做",
+  "note.choose": "选择现有的 Markdown 笔记",
+  "note.add": "将笔记加入思维导图",
+  "note.addConfirm": "将此现有笔记加入 Map.md？",
+  "note.open": "打开笔记",
+  "node.root": "根节点",
+  "node.setParent": "设置父节点",
+  "node.setParentConfirm": "保存新的父子关系？",
+  "node.remove": "移除",
+  "node.removeConfirm": "要从思维导图移除此节点及其子节点吗？笔记不会被删除。",
+  "node.expand": "展开",
+  "node.collapse": "折叠",
+  "node.collapseConfirm": "将折叠状态保存到 Map.md？",
+  "node.moveRight": "右移 →",
+  "node.moveRightConfirm": "将此主题向右移动 {px}px 并保存 Map.md？",
+  "notice.openFailed": "无法打开旧版思维导图：{error}",
+  "notice.saveFailed": "思维导图未保存：{error}",
+  "notice.fileMissing": "思维导图文件已不存在",
+  "error.conflict": "思维导图在打开后已被更改；请重新载入后再编辑",
+  "error.nothingToUndo": "没有可撤销的操作",
+  "error.nothingToRedo": "没有可重做的操作",
+  "command.open": "打开实验性思维导图",
+  "ribbon.open": "打开 VAM 2.0"
+};
+
+export type Locale = "en" | "zh-TW" | "zh-CN";
+export const SUPPORTED_LOCALES: readonly Locale[] = ["en", "zh-TW", "zh-CN"];
+export const CATALOGS: Readonly<Record<Locale, Partial<Catalog>>> = { en, "zh-TW": zhTW, "zh-CN": zhCN };
 
 /** Maps an Obsidian/BCP-47 language code to a supported locale; defaults to English. */
 export function resolveLocale(language: string | null | undefined): Locale {
   const code = (language ?? "").trim().toLowerCase().replace(/_/g, "-");
   if (code === "zh-tw" || code === "zh-hant" || code.startsWith("zh-hant-") || code === "zh-hk" || code === "zh-mo") return "zh-TW";
+  if (code === "zh" || code === "zh-cn" || code === "zh-sg" || code === "zh-hans" || code.startsWith("zh-hans-")) return "zh-CN";
   return "en";
 }
 
