@@ -1,79 +1,12 @@
-name: Autonomous VAM 2 development
+name: Legacy serial VAM development (disabled)
 on:
   workflow_dispatch:
-    inputs:
-      base_ref:
-        description: "Existing branch to continue from (e.g. autodev/run-123); defaults to main"
-        required: true
-        default: "main"
-        type: string
-      rounds:
-        description: "Maximum autonomous development rounds (1-8)"
-        required: true
-        default: "6"
-        type: choice
-        options: ["1", "2", "4", "6", "8"]
-      budget_usd:
-        description: "Maximum model spend per round in USD"
-        required: true
-        default: "5"
-        type: choice
-        options: ["2", "5", "10"]
 permissions:
-  contents: write
-  pull-requests: write
-  issues: read
-  actions: write
-concurrency:
-  group: vam2-autodev
-  cancel-in-progress: false
+  contents: read
 jobs:
-  develop:
+  disabled:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
-    env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      GH_TOKEN: ${{ github.token }}
-      BASE_REF: ${{ inputs.base_ref }}
-      ROUNDS: ${{ inputs.rounds }}
-      ROUND_BUDGET: ${{ inputs.budget_usd }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          ref: ${{ inputs.base_ref }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Verify configuration
-        run: |
-          test -n "$ANTHROPIC_API_KEY" || { echo "::error::Configure repository secret ANTHROPIC_API_KEY before dispatch"; exit 1; }
-          if [[ ! "$BASE_REF" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]] || [[ "$BASE_REF" == *".."* ]]; then echo "::error::Invalid base_ref"; exit 1; fi
-          case "$ROUNDS" in 1|2|4|6|8) ;; *) exit 1;; esac
-          case "$ROUND_BUDGET" in 2|5|10) ;; *) exit 1;; esac
-      - name: Install dependencies and Claude Code
-        run: |
-          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-          npm install --global @anthropic-ai/claude-code
-      - name: Create isolated working branch
-        run: |
-          git config user.name "vam2-autodev[bot]"
-          git config user.email "vam2-autodev[bot]@users.noreply.github.com"
-          git switch -c "autodev/run-${GITHUB_RUN_ID}"
-      - name: Autonomous implementation and verification
-        shell: bash
-        run: bash scripts/autodev.sh
-      - name: Publish development branch
-        if: always()
-        shell: bash
-        run: |
-          if [ "$(git rev-list --count "origin/${BASE_REF}..HEAD" 2>/dev/null || echo 0)" -gt 0 ]; then
-            git push -u origin HEAD
-            if ! gh pr create --base "${BASE_REF}" --head "autodev/run-${GITHUB_RUN_ID}" --title "Autonomous VAM 2 development (run ${GITHUB_RUN_ID})" --body "Agent-generated changes. Review required before merge. See workflow logs and CI results."; then
-              echo "::warning::Automatic PR creation unavailable; branch is safely published at https://github.com/${GITHUB_REPOSITORY}/tree/autodev/run-${GITHUB_RUN_ID}"
-              echo "### PR creation needs attention" >> "$GITHUB_STEP_SUMMARY"
-              echo "Branch: autodev/run-${GITHUB_RUN_ID}. Open https://github.com/${GITHUB_REPOSITORY}/compare/${BASE_REF}...autodev/run-${GITHUB_RUN_ID}?expand=1" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          else
-            echo "No changes to publish"
-          fi
+      - run: |
+          echo "::error::Use Parallel VAM 2 development. Serial development is disabled to enforce the shared US$100 budget."
+          exit 1
