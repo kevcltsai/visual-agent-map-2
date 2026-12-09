@@ -5,7 +5,9 @@ import { beginDrag, descendantCount, edgesFor, finishDrag, fitToNodes, nudge, pa
 import { type LegacyEdit } from "./adapters/legacy-edit";
 import { freeExportPath, legacyToTopicMap } from "./adapters/legacy-topic-map";
 import { exportMapToHtml } from "./features/export/html-export";
-import { ensureBackup, planRestore } from "./application/backup";
+import { ensureBackup, listBackups, planRestore } from "./application/backup";
+import { defaultOutline } from "./features/writing/outline";
+import { renderBook } from "./features/writing/book-session";
 import { mapKeyAction, planNewTopicNote } from "./features/canvas/map-actions";
 import { planNewMap } from "./features/canvas/new-map";
 import { retargetMapForRename } from "./features/canvas/rename-follow";
@@ -71,6 +73,21 @@ class MapView extends ItemView {
       new Notice("Exported " + target);
     } catch (error) {
       new Notice("HTML export failed: " + String(error));
+    }
+  }
+
+  /** Writes a single-file offline page-turn ebook (default outline) next to Map.md. Create-only; Map.md is never written. */
+  private async exportEbook(): Promise<void> {
+    if (!this.legacy || !this.legacyPath) return;
+    try {
+      const map = legacyToTopicMap(this.legacy.map);
+      const html = renderBook(map, defaultOutline(map), []);
+      const base = this.legacyPath.replace(/\.md$/i, "") + " ebook";
+      const target = freeExportPath(base, path => this.app.vault.getAbstractFileByPath(path) !== null);
+      await this.app.vault.create(target, html);
+      new Notice("Exported " + target);
+    } catch (error) {
+      new Notice("Ebook export failed: " + String(error));
     }
   }
 
@@ -158,10 +175,10 @@ class MapView extends ItemView {
   /** Restores the newest verified backup of this map as one undoable step; refused if the disk moved on. */
   private async restoreLatestBackup(): Promise<void> {
     if (!this.legacyPath) return;
-    const prefix = this.legacyPath.replace(/\.md$/i, "") + ".vam-backup-";
-    const backups = this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(prefix)).sort((a, b) => b.path.localeCompare(a.path));
-    const latest = backups[0];
-    if (!latest) { new Notice("No backup found for this map"); return; }
+    // Strict name match, newest first (collision suffixes ordered correctly); lookalikes ignored.
+    const latestPath = listBackups(this.legacyPath, this.app.vault.getMarkdownFiles().map(f => f.path))[0];
+    const latest = latestPath ? this.app.vault.getAbstractFileByPath(latestPath) : null;
+    if (!(latest instanceof TFile)) { new Notice("No backup found for this map"); return; }
     if (!window.confirm("Replace Map.md with backup " + latest.path + "? This can be undone.")) return;
     const backupText = await this.app.vault.read(latest);
     await this.transition(async (history, read, write) => {
@@ -393,6 +410,7 @@ class MapView extends ItemView {
       });
       this.renderCanvas(root, this.legacy.map.nodes);
       root.createEl("button", { text: "Export HTML" }).addEventListener("click", () => { void this.exportHtml(); });
+      root.createEl("button", { text: "Export ebook" }).addEventListener("click", () => { void this.exportEbook(); });
       root.createEl("button", { text: "Restore latest backup" }).addEventListener("click", () => { void this.restoreLatestBackup(); });
       root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
         this.closeLegacy();
