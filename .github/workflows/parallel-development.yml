@@ -8,7 +8,7 @@ on:
         options: ["1", "2", "4"]
         default: "1"
       budget_usd:
-        description: "Total model budget per wave across all lanes and integration (USD)"
+        description: "Model budget per round across planner, lanes and integration (USD)"
         type: choice
         options: ["2", "5", "10"]
         default: "5"
@@ -29,6 +29,7 @@ jobs:
       rounds: ${{ steps.plan.outputs.rounds }}
       lane_budget: ${{ steps.plan.outputs.lane_budget }}
       integration_budget: ${{ steps.plan.outputs.integration_budget }}
+      planner_budget: ${{ steps.plan.outputs.planner_budget }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,11 +51,45 @@ jobs:
           case "$REQUESTED_BUDGET" in 2|5|10) ;; *) exit 1;; esac
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "rounds=$REQUESTED_ROUNDS" >> "$GITHUB_OUTPUT"
-          echo "lane_budget=$(awk -v b="$REQUESTED_BUDGET" 'BEGIN {printf "%.2f", b/5}')" >> "$GITHUB_OUTPUT"
-          echo "integration_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", b*r/5}')" >> "$GITHUB_OUTPUT"
+          echo "lane_budget=$(awk -v b="$REQUESTED_BUDGET" 'BEGIN {printf "%.2f", int(b*100*0.175)/100}')" >> "$GITHUB_OUTPUT"
+          echo "integration_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", r*(b-int(b*100*0.175)/100*4-b*0.10)}')" >> "$GITHUB_OUTPUT"
+          echo "planner_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", b*r*0.10}')" >> "$GITHUB_OUTPUT"
           echo "### Parallel plan: four lanes, $REQUESTED_ROUNDS round(s), total model cap USD $((REQUESTED_BUDGET * REQUESTED_ROUNDS))" >> "$GITHUB_STEP_SUMMARY"
-  develop:
+  plan-spec:
     needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Generate shared technical specification
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PLANNER_BUDGET: ${{ needs.prepare.outputs.planner_budget }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          npm install --global @anthropic-ai/claude-code
+          mkdir -p "$RUNNER_TEMP/spec"
+          claude -p "$(git show "$GITHUB_SHA:docs/AUTODEV.md")
+
+          Act as technical planner, not a developer. Inspect docs/PARITY.md, docs/ARCHITECTURE.md, src and tests. Output a concise Markdown technical spec only. Include Objective, Scope, Constraints, Acceptance Criteria and Dependencies. Give each lane (canvas, research, writing, compatibility) a distinct feasible vertical slice, exact file boundaries, interface signatures and integration requirements. Preserve existing APIs or specify backward-compatible extensions. Do not claim parity without evidence. Prioritize fixing data-loss risks and failed tests. Do not modify files or call external APIs." --max-turns 15 --max-budget-usd "$PLANNER_BUDGET" --allowedTools "Read,Glob,Grep" > "$RUNNER_TEMP/spec/TECH-SPEC.md"
+          test -s "$RUNNER_TEMP/spec/TECH-SPEC.md"
+          git diff --exit-code HEAD --
+          cat "$RUNNER_TEMP/spec/TECH-SPEC.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: technical-spec
+          path: ${{ runner.temp }}/spec/TECH-SPEC.md
+          if-no-files-found: error
+  develop:
+    needs: [prepare, plan-spec]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -79,6 +114,10 @@ jobs:
         run: |
           if test -f package-lock.json; then npm ci --no-audit --no-fund; else npm install --no-package-lock --no-audit --no-fund; fi
           npm install --global @anthropic-ai/claude-code
+      - uses: actions/download-artifact@v4
+        with:
+          name: technical-spec
+          path: ${{ runner.temp }}/spec
       - name: Develop and verify lane
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -93,7 +132,7 @@ jobs:
           path: ${{ runner.temp }}/vam2-patch/
           if-no-files-found: error
   integrate:
-    needs: [prepare, develop]
+    needs: [prepare, plan-spec, develop]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -113,6 +152,10 @@ jobs:
           pattern: patch-*
           path: ${{ runner.temp }}/patches
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: technical-spec
+          path: ${{ runner.temp }}/spec
       - name: Combine four independently tested patches
         shell: bash
         run: |
@@ -139,7 +182,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           before=$(git rev-parse HEAD)
-          claude -p "$(cat docs/AUTODEV.md)
+          claude -p "$(git show "$GITHUB_SHA:docs/AUTODEV.md")
+
+          Shared technical specification:
+          $(cat "$RUNNER_TEMP/spec/TECH-SPEC.md")
 
           You are the integration engineer. Review all four lane changes, resolve API mismatches, wire usable features into the Obsidian view where safe, and fix regression failures. Update docs/PARITY.md with exact evidence, explicitly marking manual Obsidian checks unverified. Review undo/redo safety, especially concurrent reload and writes. Do not claim 90% unless verified. Modify only src/, tests/, styles.css and docs/PARITY.md, docs/ARCHITECTURE.md or docs/LEGACY-FORMAT.md. Do not change dependencies, CI, secrets, scripts, git history or push. Run full verification." --max-turns 30 --max-budget-usd "$INTEGRATION_BUDGET" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
           git add -A
