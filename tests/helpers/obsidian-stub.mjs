@@ -8,6 +8,8 @@ export class WorkspaceLeaf {}
 export class ItemView { constructor(leaf) { this.leaf = leaf; this.contentEl = {}; } }
 export class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; } }
 export class Setting {}
+export class Modal { constructor(app) { this.app = app; this.contentEl = { empty() {} }; } open() { (calls.modals ??= []).push(this); this.onOpen?.(); } close() { this.onClose?.(); } }
+export class SuggestModal extends Modal { setPlaceholder() {} }
 export class Plugin {
   constructor(app, data) { this.app = app; this._data = data; }
   async loadData() { return this._data; }

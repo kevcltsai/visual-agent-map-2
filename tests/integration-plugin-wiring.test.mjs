@@ -73,3 +73,34 @@ test("onunload kills running CLI children; spawn is argv-only", async () => {
   const r = await pending;
   assert.equal(r.ok, false);
 });
+
+test("wave commands are registered and inert with no open map: zero vault writes, zero spawns, no modal", async () => {
+  const required = [];
+  const M = load(id => { required.push(id); throw new Error("must not load " + id); });
+  const writes = [];
+  const vault = {
+    on() {},
+    getMarkdownFiles: () => [], getFiles: () => [], getAbstractFileByPath: () => null,
+    cachedRead: async () => "", read: async () => "",
+    create: async p => { writes.push(["create", p]); }, modify: async p => { writes.push(["modify", p]); },
+    process: async p => { writes.push(["process", p]); }, delete: async p => { writes.push(["delete", p]); },
+    trash: async p => { writes.push(["trash", p]); },
+  };
+  const app = { workspace: { onLayoutReady() {}, getLeavesOfType: () => [] }, vault };
+  const plugin = new M.Plugin(app, { provider: { kind: "claude", command: "claude", consent: false } });
+  const before = M.obs.calls.commands.length;
+  await plugin.onload();
+  const mine = M.obs.calls.commands.slice(before);
+  const ids = mine.map(c => c.id);
+  for (const id of ["pick-map", "search-map", "expand-topic", "export-ebook-reviewed", "restore-backup", "open-map", "fit-map", "create-topic-note"]) assert.ok(ids.includes(id), id);
+  assert.equal(new Set(ids).size, ids.length, "duplicate command id");
+  const modalsBefore = (M.obs.calls.modals ?? []).length;
+  const noticesBefore = M.obs.calls.notices.length;
+  for (const id of ["pick-map", "search-map", "expand-topic", "export-ebook-reviewed", "restore-backup"]) mine.find(c => c.id === id).callback();
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(writes, []);
+  assert.equal(required.length, 0);
+  assert.equal((M.obs.calls.modals ?? []).length, modalsBefore);
+  assert.ok(M.obs.calls.notices.length >= noticesBefore + 5, "each command explains why it did nothing");
+  plugin.onunload();
+});

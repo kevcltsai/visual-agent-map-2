@@ -20,6 +20,13 @@ import { loadPluginSettings, type PluginSettings } from "./features/agents/plugi
 import { createProviderRegistry, type ProviderRegistry } from "./features/agents/provider-registry";
 import { createNodeSpawn } from "./adapters/obsidian/node-spawn";
 import { VamSettingsTab } from "./ui/settings-tab";
+import { registerMapPicker, registerMapSearch } from "./features/canvas/map-picker";
+import { MapPickerModal, MapSearchModal } from "./features/canvas/map-modals";
+import { registerExpandCommand } from "./features/research/expand-command";
+import { registerBookOutline, defaultTranslate } from "./features/writing/book-command";
+import { listBackupsForRestore, type BackupRestoreDeps } from "./application/backup-browser";
+import { compatibilityText } from "./features/i18n/compatibility";
+import { BackupPickerModal, BookOutlineModal, ExpandModal, confirmDialog } from "./ui/lane-modals";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -93,6 +100,11 @@ class MapView extends ItemView {
   /** Current provider, or null. Never spawns anything by itself. */
   provider(): AgentProvider | null { return this.providerSource(); }
 
+  /** Last card focused or clicked; the target for "Expand topic". View-only state. */
+  private selectedId: string | null = null;
+  selectedNodeId(): string | null { return this.legacy && this.selectedId && this.legacy.map.nodes.some(n => n.id === this.selectedId) ? this.selectedId : null; }
+  currentDoc(): LegacyDocument | null { return this.legacy; }
+  mapController(): ViewController | null { return this.legacy ? this.controller : null; }
   private searchOpen = false;
   private searchQuery = "";
   /** MAP-06: shows the in-map search box (palette command). Read-only; never writes Map.md. */
@@ -291,6 +303,7 @@ class MapView extends ItemView {
       const hiddenCount = node.collapsed ? descendantCount(nodes, node.id) : 0;
       card.createEl("small", { text: hiddenCount ? t("canvas.node.hidden", { id: node.id, count: hiddenCount }) : node.id });
       this.renderCardActions(card, node, nodes);
+      card.addEventListener("focus", () => { this.selectedId = node.id; });
       card.addEventListener("keydown", event => {
         if (event.target !== card) return;
         const action = mapKeyAction({ key: event.key, mod: event.ctrlKey || event.metaKey, shift: event.shiftKey, editingText: false });
@@ -309,6 +322,7 @@ class MapView extends ItemView {
         if (edit) { event.preventDefault(); void this.editLegacy(edit); }
       });
       card.addEventListener("pointerdown", event => {
+        this.selectedId = node.id;
         if (event.button !== 0 || (event.target as HTMLElement).closest("button, select, input")) return;
         event.stopPropagation();
         let drag = beginDrag(node, { x: event.clientX, y: event.clientY });
@@ -547,6 +561,57 @@ export default class Vam2Plugin extends Plugin {
     this.addCommand({ id: "fit-map", name: "Fit map", callback: () => { this.mapView()?.fitMap(); } });
     this.addCommand({ id: "create-topic-note", name: "Create topic note", callback: () => {
       if (!this.mapView()?.focusNewTopic()) new Notice("Open a map first to create a topic note");
+    } });
+    this.registerLaneCommands();
+  }
+  /** Wave wiring: picker, search, expand, reviewed ebook, backup restore. All inert without an open map. */
+  private registerLaneCommands(): void {
+    const app = this.app, vault = app.vault;
+    const notify = (m: string) => { new Notice(m); };
+    const access = {
+      doc: () => this.mapView()?.currentDoc() ?? null,
+      mapPath: () => this.mapView()?.openMapPath() ?? null,
+      controller: () => this.mapView()?.mapController() ?? null,
+      notify,
+    };
+    const exists = (p: string) => vault.getAbstractFileByPath(p) !== null;
+    /** Create-only: refuses existing paths so a note is never overwritten. */
+    const createOnly = async (p: string, c: string) => { if (exists(p)) throw new Error("exists: " + p); await vault.create(p, c); };
+    registerMapPicker(this, {
+      listMarkdown: async () => Promise.all(vault.getMarkdownFiles().map(async f => ({ path: f.path, text: await vault.cachedRead(f) }))),
+      open: async path => {
+        const f = vault.getAbstractFileByPath(path);
+        if (!(f instanceof TFile)) throw new Error("missing: " + path);
+        const view = await this.activateView();
+        if (view) await view.openMapFile(f);
+      },
+      notify,
+      present: s => { new MapPickerModal(app, s).open(); },
+    });
+    registerMapSearch(this, { ...access, focus: id => this.mapView()?.focusNode(id) ?? false, present: s => { new MapSearchModal(app, s).open(); } });
+    registerExpandCommand(this, {
+      ...access,
+      provider: () => this.registry.current(),
+      selectedNodeId: () => this.mapView()?.selectedNodeId() ?? null,
+      exists,
+      createNote: createOnly,
+    }, flow => { const m = new ExpandModal(app, flow); m.open(); return m; });
+    registerBookOutline(this, {
+      doc: access.doc, mapPath: access.mapPath, notify,
+      provider: () => this.registry.current(),
+      exists, create: createOnly,
+      openReview: session => { new BookOutlineModal(app, session, defaultTranslate).open(); },
+    });
+    const text = (k: string, p?: Readonly<Record<string, string | number>>) => compatibilityText("en", k, p);
+    const backupDeps: BackupRestoreDeps = {
+      ...access,
+      listPaths: () => vault.getFiles().map(f => f.path),
+      read: async p => { const f = vault.getAbstractFileByPath(p); if (!(f instanceof TFile)) throw new Error("missing: " + p); return vault.read(f); },
+      confirm: msg => confirmDialog(app, msg, "Restore", "Cancel"),
+      text,
+    };
+    this.addCommand({ id: "restore-backup", name: "Restore map from backup…", callback: () => {
+      void listBackupsForRestore(backupDeps).then(l => { if (l.kind === "ok") new BackupPickerModal(app, backupDeps, l).open(); });
     } });
   }
   onunload(): void { this.registry.killAll(); }

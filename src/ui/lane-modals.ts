@@ -1,0 +1,121 @@
+/**
+ * Thin Obsidian modals for the wave's lane cores (AI-02 expand, BOOK-01/03 outline review,
+ * DATA-02 backup picker). Every decision lives in the tested feature modules; these classes
+ * render state and forward events. None of them writes the vault directly: Map.md changes go
+ * through `ViewController`, note/ebook creation through the create-only deps.
+ */
+import { Modal, SuggestModal, type App } from "obsidian";
+import type { ExpandFlow, ExpandSurface, ExpandView } from "../features/research/expand-command";
+import type { BookReviewSession } from "../features/writing/book-command";
+import type { OutlineReviewView } from "../features/writing/outline-review";
+import { backupEntryLabel, restoreListedBackup, type BackupListing, type BackupRestoreDeps } from "../application/backup-browser";
+import type { BackupEntry } from "../application/backup-browser";
+
+export type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+/** AI-02: review generated subtopics; closing at any point aborts and applies nothing. */
+export class ExpandModal extends Modal implements ExpandSurface {
+  constructor(app: App, private readonly flow: ExpandFlow) { super(app); }
+  onOpen(): void { this.render(this.flow.view()); }
+  onClose(): void { this.flow.close(); this.contentEl.empty(); }
+  render(view: ExpandView): void {
+    const el = this.contentEl;
+    el.empty();
+    el.createEl("h3", { text: view.title });
+    if (view.message) el.createEl("p", { text: view.message });
+    for (const row of view.rows) {
+      const label = el.createEl("label", { cls: "vam2-expand-row" });
+      const box = label.createEl("input", { attr: { type: "checkbox" } });
+      box.checked = row.selected;
+      box.disabled = view.status !== "review";
+      box.addEventListener("change", () => { this.render(this.flow.toggle(row.index)); });
+      label.createSpan({ text: " " + row.title + " — " + row.path });
+    }
+    if (view.kept.length) {
+      const list = el.createEl("ul");
+      for (const p of view.kept) list.createEl("li", { text: p });
+    }
+    const bar = el.createDiv({ cls: "vam2-modal-actions" });
+    const ok = bar.createEl("button", { text: view.confirmLabel, cls: "mod-cta" });
+    ok.disabled = !view.canConfirm;
+    ok.addEventListener("click", () => { void this.flow.confirm().then(() => this.render(this.flow.view())); });
+    bar.createEl("button", { text: view.cancelLabel }).addEventListener("click", () => { this.close(); });
+  }
+}
+
+/** BOOK-01/03: outline review; every interaction goes through `session.handle`. Close abandons. */
+export class BookOutlineModal extends Modal {
+  private unsubscribe: (() => void) | null = null;
+  constructor(app: App, private readonly session: BookReviewSession, private readonly t: Translate) { super(app); }
+  onOpen(): void {
+    this.unsubscribe = this.session.subscribe(v => { this.draw(v); });
+    this.draw(this.session.view());
+  }
+  onClose(): void { this.unsubscribe?.(); this.session.close(); this.contentEl.empty(); }
+  private send(event: Parameters<BookReviewSession["handle"]>[0]): void {
+    void this.session.handle(event).then(() => { this.draw(this.session.view()); });
+  }
+  private draw(view: OutlineReviewView): void {
+    const el = this.contentEl, t = this.t;
+    el.empty();
+    const title = el.createEl("input", { attr: { type: "text" } });
+    title.value = view.bookTitle;
+    title.disabled = !view.canEdit;
+    title.addEventListener("change", () => { this.send({ type: "title", title: title.value }); });
+    el.createEl("p", { text: t(view.statusKey) + (view.error ? ": " + view.error : "") });
+    for (const row of view.rows) {
+      const line = el.createDiv({ cls: "vam2-outline-row" });
+      const name = line.createEl("input", { attr: { type: "text" } });
+      name.value = row.title;
+      name.disabled = !view.canEdit;
+      name.addEventListener("change", () => { this.send({ type: "rename", index: row.index, title: name.value }); });
+      const btn = (label: string, enabled: boolean, ev: Parameters<BookReviewSession["handle"]>[0]) => {
+        const b = line.createEl("button", { text: label });
+        b.disabled = !enabled || !view.canEdit;
+        b.addEventListener("click", () => { this.send(ev); });
+      };
+      btn("↑", row.canMoveUp, { type: "move-up", index: row.index });
+      btn("↓", row.canMoveDown, { type: "move-down", index: row.index });
+      btn("✕", row.canRemove, { type: "remove", index: row.index });
+    }
+    if (view.createdPath) el.createEl("p", { text: view.createdPath });
+    const bar = el.createDiv({ cls: "vam2-modal-actions" });
+    const ok = bar.createEl("button", { text: t("writing.outline.confirm"), cls: "mod-cta" });
+    ok.disabled = !view.confirm.enabled;
+    if (view.confirm.reasonKey) ok.title = t(view.confirm.reasonKey);
+    ok.addEventListener("click", () => { this.send({ type: "confirm" }); });
+    bar.createEl("button", { text: t("writing.outline.cancel") }).addEventListener("click", () => { this.close(); });
+  }
+}
+
+/** DATA-02: choose a backup; invalid rows are listed but refused by `restoreListedBackup`. */
+export class BackupPickerModal extends SuggestModal<BackupEntry> {
+  constructor(app: App, private readonly deps: BackupRestoreDeps, private readonly listing: Extract<BackupListing, { kind: "ok" }>) { super(app); }
+  getSuggestions(query: string): BackupEntry[] {
+    const q = query.trim().toLowerCase();
+    return this.listing.entries.filter(e => !q || e.takenAt.toLowerCase().includes(q) || e.path.toLowerCase().includes(q));
+  }
+  renderSuggestion(entry: BackupEntry, el: HTMLElement): void {
+    el.createDiv({ text: backupEntryLabel(entry, this.deps.text) });
+    el.createEl("small", { text: entry.path });
+  }
+  onChooseSuggestion(entry: BackupEntry): void { void restoreListedBackup(this.deps, this.listing, entry); }
+}
+
+/** Promise-based confirm dialog; resolves false when dismissed. */
+export function confirmDialog(app: App, message: string, yes: string, no: string): Promise<boolean> {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (v: boolean) => { if (!done) { done = true; resolve(v); } };
+    const m = new (class extends Modal {
+      onOpen(): void {
+        this.contentEl.createEl("p", { text: message });
+        const bar = this.contentEl.createDiv({ cls: "vam2-modal-actions" });
+        bar.createEl("button", { text: yes, cls: "mod-warning" }).addEventListener("click", () => { finish(true); this.close(); });
+        bar.createEl("button", { text: no }).addEventListener("click", () => { this.close(); });
+      }
+      onClose(): void { finish(false); this.contentEl.empty(); }
+    })(app);
+    m.open();
+  });
+}
