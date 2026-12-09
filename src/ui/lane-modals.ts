@@ -10,6 +10,9 @@ import type { BookReviewSession } from "../features/writing/book-command";
 import type { OutlineReviewView } from "../features/writing/outline-review";
 import { backupEntryLabel, restoreListedBackup, type BackupListing, type BackupRestoreDeps } from "../application/backup-browser";
 import type { BackupEntry } from "../application/backup-browser";
+import type { MapChatFlow } from "../features/canvas/map-chat";
+import type { ResearchRun } from "../features/research/research-command";
+import type { LegacyEdit } from "../adapters/legacy-edit";
 
 export type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -118,4 +121,87 @@ export function confirmDialog(app: App, message: string, yes: string, no: string
     })(app);
     m.open();
   });
+}
+
+/**
+ * MAP-05/CHAT-01/CHAT-02: map chat. Ask → preview plan → Apply (one undo step via ViewController).
+ * Each applied turn gets a reply-scoped undo that `MapChatFlow.undoTurn` refuses after intervening
+ * edits. Closing cancels any in-flight provider call and applies nothing pending.
+ */
+export class ChatModal extends Modal {
+  private abort: AbortController | null = null;
+  private status = "";
+  constructor(app: App, private readonly flow: MapChatFlow, private readonly t: Translate) { super(app); }
+  onOpen(): void { this.draw(); }
+  onClose(): void { this.abort?.abort(); this.flow.cancel(); this.contentEl.empty(); }
+  private draw(): void {
+    const el = this.contentEl, t = this.t, flow = this.flow;
+    el.empty();
+    const input = el.createEl("textarea", { cls: "vam2-chat-input", attr: { placeholder: t("mapChat.placeholder"), rows: "3" } });
+    const bar = el.createDiv({ cls: "vam2-modal-actions" });
+    const ask = bar.createEl("button", { text: t("mapChat.ask") });
+    ask.disabled = this.abort !== null;
+    ask.addEventListener("click", () => {
+      if (this.abort) return;
+      const abort = new AbortController();
+      this.abort = abort;
+      this.status = "";
+      this.draw();
+      void flow.ask(input.value, abort.signal).finally(() => { if (this.abort === abort) this.abort = null; this.draw(); });
+    });
+    const plan = flow.pending;
+    if (plan) {
+      el.createEl("p", { text: plan.summary });
+      const list = el.createEl("ul", { cls: "vam2-chat-plan" });
+      for (const e of plan.edits) list.createEl("li", { text: describeEdit(e) });
+      if (plan.rejected.length) el.createEl("p", { text: t("mapChat.rejected", { count: plan.rejected.length }) });
+      const apply = bar.createEl("button", { text: t("mapChat.apply"), cls: "mod-cta" });
+      apply.disabled = plan.edits.length === 0 || this.abort !== null;
+      apply.addEventListener("click", () => { void flow.confirm().then(() => { this.draw(); }); });
+    }
+    bar.createEl("button", { text: t("mapChat.close") }).addEventListener("click", () => { this.close(); });
+    if (this.status) el.createEl("p", { text: this.status });
+    for (const turn of [...flow.turns].reverse()) {
+      if (turn.appliedText === null) continue;
+      const row = el.createDiv({ cls: "vam2-chat-turn" });
+      row.createSpan({ text: turn.instruction });
+      row.createEl("button", { text: t("mapChat.undo") }).addEventListener("click", () => {
+        void flow.undoTurn(turn.id).then(() => { this.draw(); });
+      });
+    }
+  }
+}
+
+/** Plain-text label for a proposed edit; rendered via textContent, never HTML. */
+export function describeEdit(e: LegacyEdit): string {
+  switch (e.type) {
+    case "add-node": return `+ ${e.path}`;
+    case "remove-node": return `− ${e.id}`;
+    case "rename-map": return `✎ ${e.title}`;
+    case "reparent": return `↳ ${e.id} → ${e.parentId ?? "∅"}`;
+    case "collapse": return `${e.collapsed ? "▸" : "▾"} ${e.id}`;
+    case "move": return `⇢ ${e.id}`;
+  }
+}
+
+/** AI-03/AI-04: research progress with Cancel. Cancel keeps created notes (never deletes). */
+export class ResearchProgressModal extends Modal {
+  private text = "";
+  constructor(app: App, private readonly run: ResearchRun, private readonly t: Translate) { super(app); }
+  progress(done: number, total: number): void { this.text = `${done}/${total}`; this.draw(); }
+  onOpen(): void {
+    this.text = `0/${this.run.topicIds.length}`;
+    this.draw();
+    void this.run.result.finally(() => { this.close(); });
+  }
+  onClose(): void { this.contentEl.empty(); }
+  private draw(): void {
+    const el = this.contentEl;
+    el.empty();
+    el.createEl("p", { text: this.t("running", { count: this.run.topicIds.length }) });
+    el.createEl("p", { text: this.text });
+    el.createDiv({ cls: "vam2-modal-actions" }).createEl("button", { text: "✕" }).addEventListener("click", () => {
+      this.run.cancel(); this.close();
+    });
+  }
 }

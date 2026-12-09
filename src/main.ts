@@ -26,7 +26,10 @@ import { registerExpandCommand } from "./features/research/expand-command";
 import { registerBookOutline, defaultTranslate } from "./features/writing/book-command";
 import { listBackupsForRestore, type BackupRestoreDeps } from "./application/backup-browser";
 import { compatibilityText } from "./features/i18n/compatibility";
-import { BackupPickerModal, BookOutlineModal, ExpandModal, confirmDialog } from "./ui/lane-modals";
+import { BackupPickerModal, BookOutlineModal, ChatModal, ExpandModal, ResearchProgressModal, confirmDialog } from "./ui/lane-modals";
+import { MAP_CHAT_MESSAGES, registerMapChat } from "./features/canvas/map-chat";
+import { registerCatalog, getLocale } from "./features/canvas/i18n";
+import { registerResearchCommand, researchTranslate } from "./features/research/research-command";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -601,6 +604,31 @@ export default class Vam2Plugin extends Plugin {
       provider: () => this.registry.current(),
       exists, create: createOnly,
       openReview: session => { new BookOutlineModal(app, session, defaultTranslate).open(); },
+      // BOOK-02: chapter text from the provider, falling back to existing topic notes (read-only).
+      readNote: async p => { const f = vault.getAbstractFileByPath(p); return f instanceof TFile ? vault.cachedRead(f) : null; },
+    });
+    // MAP-05/CHAT-01/CHAT-02: map chat; writes only through ViewController.edit (one undo step per reply).
+    registerCatalog(MAP_CHAT_MESSAGES);
+    const readOpenMap = async () => {
+      const p = access.mapPath(); const f = p ? vault.getAbstractFileByPath(p) : null;
+      if (!(f instanceof TFile)) throw new Error("missing map");
+      return vault.read(f);
+    };
+    registerMapChat(this, {
+      access, provider: () => this.registry.current(), t,
+      focusId: () => this.mapView()?.selectedNodeId() ?? null,
+      readDisk: readOpenMap,
+    }, flow => { new ChatModal(app, flow, t).open(); });
+    // AI-03/AI-04/AI-09: research the selected branch; create-only notes, one linking edit.
+    let researchModal: ResearchProgressModal | null = null;
+    const rt = (k: string, v?: Record<string, string | number>) => researchTranslate(getLocale())(k, v);
+    registerResearchCommand(this, {
+      access, provider: () => this.registry.current(), t: rt, exists, createNote: createOnly,
+      onProgress: (done, total) => { researchModal?.progress(done, total); },
+    }, () => this.mapView()?.selectedNodeId() ?? null, run => {
+      researchModal = new ResearchProgressModal(app, run, rt);
+      researchModal.open();
+      void run.result.finally(() => { researchModal = null; });
     });
     const text = (k: string, p?: Readonly<Record<string, string | number>>) => compatibilityText("en", k, p);
     const backupDeps: BackupRestoreDeps = {

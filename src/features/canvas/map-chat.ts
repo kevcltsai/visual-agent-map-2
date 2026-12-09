@@ -51,6 +51,12 @@ export const MAP_CHAT_MESSAGES: LaneCatalog = {
     "mapChat.applied": "Applied {count} edits.",
     "mapChat.undone": "Reply undone.",
     "mapChat.undoRefused": "Cannot undo this reply: the map changed after it was applied.",
+    "mapChat.placeholder": "Describe how to change the map…",
+    "mapChat.ask": "Ask",
+    "mapChat.apply": "Apply",
+    "mapChat.undo": "Undo reply",
+    "mapChat.close": "Close",
+    "mapChat.rejected": "{count} proposed edits were rejected.",
   },
   "zh-TW": {
     "mapChat.command": "以指令編輯導圖",
@@ -65,6 +71,12 @@ export const MAP_CHAT_MESSAGES: LaneCatalog = {
     "mapChat.applied": "已套用 {count} 項編輯。",
     "mapChat.undone": "已復原此回覆。",
     "mapChat.undoRefused": "無法復原此回覆：套用後導圖已有變更。",
+    "mapChat.placeholder": "描述要如何修改導圖…",
+    "mapChat.ask": "詢問",
+    "mapChat.apply": "套用",
+    "mapChat.undo": "復原此回覆",
+    "mapChat.close": "關閉",
+    "mapChat.rejected": "已拒絕 {count} 項建議編輯。",
   },
   "zh-CN": {
     "mapChat.command": "用指令编辑导图",
@@ -79,6 +91,12 @@ export const MAP_CHAT_MESSAGES: LaneCatalog = {
     "mapChat.applied": "已应用 {count} 项编辑。",
     "mapChat.undone": "已撤销此回复。",
     "mapChat.undoRefused": "无法撤销此回复：应用后导图已有变更。",
+    "mapChat.placeholder": "描述要如何修改导图…",
+    "mapChat.ask": "询问",
+    "mapChat.apply": "应用",
+    "mapChat.undo": "撤销此回复",
+    "mapChat.close": "关闭",
+    "mapChat.rejected": "已拒绝 {count} 项建议编辑。",
   },
 };
 

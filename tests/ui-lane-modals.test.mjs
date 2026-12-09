@@ -47,3 +47,44 @@ test("backup picker filters entries and routes choice through restoreListedBacku
   assert.equal(restores, 0);
   assert.ok(notes.length >= 1);
 });
+
+function fakeEl() {
+  const el = { children: [], text: "", disabled: false, value: "", listeners: {},
+    empty() { el.children.length = 0; },
+    addEventListener(k, f) { el.listeners[k] = f; },
+  };
+  const make = opts => { const c = fakeEl(); c.text = opts?.text ?? ""; el.children.push(c); return c; };
+  el.createEl = (_tag, opts) => make(opts); el.createDiv = opts => make(opts); el.createSpan = opts => make(opts);
+  return el;
+}
+const all = el => [el, ...el.children.flatMap(all)];
+const button = (m, text) => all(m.contentEl).find(c => c.text === text && c.listeners.click);
+
+test("chat modal: closing cancels the flow; Apply only enabled with edits; undo routes to undoTurn", async () => {
+  const log = [];
+  const flow = { pending: { summary: "s", edits: [{ type: "rename-map", title: "T" }], rejected: [] }, turns: [{ id: "1", instruction: "i", appliedText: "x" }],
+    ask: async () => null, confirm: async () => { log.push("confirm"); return true; }, undoTurn: async id => { log.push("undo " + id); return true; }, cancel: () => log.push("cancel") };
+  const m = new M.ChatModal({}, flow, k => k);
+  m.contentEl = fakeEl();
+  m.onOpen();
+  const apply = button(m, "mapChat.apply");
+  assert.equal(apply.disabled, false);
+  apply.listeners.click();
+  button(m, "mapChat.undo").listeners.click();
+  await new Promise(r => setTimeout(r, 0));
+  m.onClose();
+  assert.deepEqual(log, ["confirm", "undo 1", "cancel"]);
+  assert.equal(M.describeEdit({ type: "add-node", id: "n", path: "<b>.md", parentId: null, x: 0, y: 0 }), "+ <b>.md");
+});
+
+test("research progress modal: cancel calls run.cancel and never deletes", () => {
+  let cancelled = 0;
+  const run = { topicIds: ["a", "b"], result: new Promise(() => {}), cancel: () => { cancelled++; } };
+  const m = new M.ResearchProgressModal({}, run, k => k);
+  m.contentEl = fakeEl();
+  m.onOpen();
+  m.progress(1, 2);
+  assert.ok(all(m.contentEl).some(c => c.text === "1/2"));
+  button(m, "✕").listeners.click();
+  assert.equal(cancelled, 1);
+});
