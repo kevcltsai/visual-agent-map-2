@@ -1,0 +1,41 @@
+export interface LegacyNode {
+  id: string; path: string; parentId: string | null; x: number; y: number; collapsed: boolean;
+  [key: string]: unknown;
+}
+export interface LegacyMap {
+  version: 1; id: string; title: string; nodes: LegacyNode[];
+  viewport: { x: number; y: number; zoom: number };
+  [key: string]: unknown;
+}
+export interface LegacyDocument { readonly original: string; readonly map: LegacyMap; }
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function finite(value: unknown): value is number { return typeof value === "number" && Number.isFinite(value); }
+function nonempty(value: unknown): value is string { return typeof value === "string" && value.trim().length > 0; }
+export function readLegacyMap(markdown: string): LegacyDocument {
+  const blocks = [...markdown.matchAll(/^\x60{3}agent-map[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gm)];
+  if (blocks.length !== 1) throw new Error("Expected exactly one agent-map block");
+  const data: unknown = JSON.parse(blocks[0][1]);
+  if (!record(data) || data.version !== 1 || !nonempty(data.id) || !nonempty(data.title) || !Array.isArray(data.nodes)) throw new Error("Unsupported map document");
+  const viewport = data.viewport;
+  if (!record(viewport) || !finite(viewport.x) || !finite(viewport.y) || !finite(viewport.zoom) || viewport.zoom <= 0) throw new Error("Invalid viewport");
+  const parents = new Map<string, string | null>();
+  for (const node of data.nodes) {
+    if (!record(node) || !nonempty(node.id) || !nonempty(node.path) || !(node.parentId === null || nonempty(node.parentId)) || !finite(node.x) || !finite(node.y) || typeof node.collapsed !== "boolean") throw new Error("Invalid node");
+    if (parents.has(node.id)) throw new Error("Duplicate node");
+    parents.set(node.id, node.parentId);
+  }
+  for (const id of parents.keys()) {
+    const seen = new Set<string>();
+    let cursor: string | null = id;
+    while (cursor !== null) {
+      if (seen.has(cursor)) throw new Error("Parent cycle");
+      seen.add(cursor);
+      const parent = parents.get(cursor);
+      if (parent === undefined) throw new Error("Missing parent");
+      cursor = parent;
+    }
+  }
+  return { original: markdown, map: data as unknown as LegacyMap };
+}
