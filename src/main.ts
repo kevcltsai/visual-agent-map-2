@@ -1,6 +1,7 @@
 import { Plugin, ItemView, WorkspaceLeaf, Notice, TFile } from "obsidian";
 import { createMap, applyCommand, type TopicMap } from "./domain/map";
-import { readLegacyMap, topicLabel, type LegacyDocument } from "./adapters/legacy-map";
+import { readLegacyMap, topicLabel, type LegacyDocument, type LegacyNode } from "./adapters/legacy-map";
+import { beginDrag, descendantCount, edgesFor, finishDrag, fitToNodes, nudge, pan, placeNewNode, sanitizeViewport, updateDrag, visibleNodes, zoomAt, type Viewport } from "./features/canvas/canvas-model";
 import { type LegacyEdit } from "./adapters/legacy-edit";
 import { applyLegacyEdit, canRedo, canUndo, createLegacyHistory, redoLegacy, undoLegacy, type LegacyHistory, type ReadText, type WriteText } from "./application/legacy-history";
 
@@ -12,6 +13,7 @@ class MapView extends ItemView {
   private legacyPath: string | null = null;
   private history: LegacyHistory | null = null;
   private saving = false;
+  private view: Viewport = sanitizeViewport(undefined);
 
   getViewType(): string { return VIEW_TYPE; }
   getDisplayText(): string { return "VAM 2.0"; }
@@ -22,6 +24,7 @@ class MapView extends ItemView {
       const content = await this.app.vault.read(file);
       const legacy = readLegacyMap(content);
       this.legacy = legacy;
+      if (this.legacyPath !== file.path) this.view = sanitizeViewport(legacy.map.viewport);
       this.legacyPath = file.path;
       this.history = createLegacyHistory(content);
       this.render();
@@ -49,6 +52,149 @@ class MapView extends ItemView {
     } finally {
       this.saving = false;
     }
+  }
+
+  /** Interactive pan/zoom canvas. Drag or arrow-key moves persist via the guarded history (undoable). */
+  private renderCanvas(root: HTMLElement, nodes: readonly LegacyNode[]): void {
+    const toolbar = root.createDiv({ cls: "vam2-title-editor vam2-canvas-toolbar" });
+    const viewportEl = root.createDiv({ cls: "vam2-canvas-viewport", attr: { tabindex: "0", "aria-label": "Map canvas. Drag background to pan, Ctrl+wheel to zoom." } });
+    const layer = viewportEl.createDiv({ cls: "vam2-canvas" });
+    const applyView = () => {
+      layer.style.transform = `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.zoom})`;
+      zoomLabel.textContent = Math.round(this.view.zoom * 100) + "%";
+    };
+    const center = () => ({ x: viewportEl.clientWidth / 2, y: viewportEl.clientHeight / 2 });
+    toolbar.createEl("button", { text: "−", attr: { "aria-label": "Zoom out" } }).addEventListener("click", () => { this.view = zoomAt(this.view, center(), 1 / 1.2); applyView(); });
+    const zoomLabel = toolbar.createSpan({ cls: "vam2-zoom-label" });
+    toolbar.createEl("button", { text: "+", attr: { "aria-label": "Zoom in" } }).addEventListener("click", () => { this.view = zoomAt(this.view, center(), 1.2); applyView(); });
+    toolbar.createEl("button", { text: "Fit" }).addEventListener("click", () => {
+      this.view = fitToNodes(visibleNodes(nodes), viewportEl.clientWidth, viewportEl.clientHeight); applyView();
+    });
+
+    const shown = visibleNodes(nodes);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "vam2-connections");
+    layer.appendChild(svg);
+    const paths = new Map<string, SVGPathElement>();
+    const drawEdges = (override?: { id: string; x: number; y: number }) => {
+      const positioned = shown.map(n => override && n.id === override.id ? { ...n, x: override.x, y: override.y } : n);
+      for (const edge of edgesFor(positioned)) {
+        let path = paths.get(edge.childId);
+        if (!path) {
+          path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("fill", "none"); path.setAttribute("stroke", "currentColor"); path.setAttribute("stroke-width", "2");
+          svg.appendChild(path); paths.set(edge.childId, path);
+        }
+        path.setAttribute("d", edge.d);
+      }
+    };
+    drawEdges();
+
+    for (const node of shown) {
+      const card = layer.createDiv({ cls: "vam2-topic-card", attr: { tabindex: "0", role: "group", "aria-label": topicLabel(node) + ". Arrow keys move." } });
+      card.style.left = node.x + "px";
+      card.style.top = node.y + "px";
+      card.createEl("strong", { text: topicLabel(node) });
+      const hiddenCount = node.collapsed ? descendantCount(nodes, node.id) : 0;
+      card.createEl("small", { text: hiddenCount ? `${node.id} · ${hiddenCount} hidden` : node.id });
+      this.renderCardActions(card, node, nodes);
+      card.addEventListener("keydown", event => {
+        if (event.target !== card) return;
+        const edit = nudge(node, event.key, event.shiftKey ? 100 : 20);
+        if (edit) { event.preventDefault(); void this.editLegacy(edit); }
+      });
+      card.addEventListener("pointerdown", event => {
+        if (event.button !== 0 || (event.target as HTMLElement).closest("button, select, input")) return;
+        event.stopPropagation();
+        let drag = beginDrag(node, { x: event.clientX, y: event.clientY });
+        card.setPointerCapture(event.pointerId);
+        const move = (e: PointerEvent) => {
+          drag = updateDrag(drag, { x: e.clientX, y: e.clientY }, this.view.zoom);
+          if (!drag.moved) return;
+          card.addClass("is-dragging");
+          card.style.left = drag.current.x + "px"; card.style.top = drag.current.y + "px";
+          drawEdges({ id: node.id, ...drag.current });
+        };
+        const end = (e: PointerEvent) => {
+          card.removeEventListener("pointermove", move);
+          card.removeEventListener("pointerup", end);
+          card.removeEventListener("pointercancel", end);
+          card.removeClass("is-dragging");
+          const edit = e.type === "pointerup" ? finishDrag(drag) : null;
+          if (edit) void this.editLegacy(edit);
+          else { card.style.left = node.x + "px"; card.style.top = node.y + "px"; drawEdges(); }
+        };
+        card.addEventListener("pointermove", move);
+        card.addEventListener("pointerup", end);
+        card.addEventListener("pointercancel", end);
+      });
+    }
+
+    viewportEl.addEventListener("pointerdown", event => {
+      if ((event.button !== 0 && event.button !== 1) || (event.target as HTMLElement).closest(".vam2-topic-card")) return;
+      let last = { x: event.clientX, y: event.clientY };
+      viewportEl.setPointerCapture(event.pointerId);
+      viewportEl.addClass("is-panning");
+      const move = (e: PointerEvent) => { this.view = pan(this.view, e.clientX - last.x, e.clientY - last.y); last = { x: e.clientX, y: e.clientY }; applyView(); };
+      const end = () => {
+        viewportEl.removeEventListener("pointermove", move);
+        viewportEl.removeEventListener("pointerup", end);
+        viewportEl.removeEventListener("pointercancel", end);
+        viewportEl.removeClass("is-panning");
+      };
+      viewportEl.addEventListener("pointermove", move);
+      viewportEl.addEventListener("pointerup", end);
+      viewportEl.addEventListener("pointercancel", end);
+    });
+    viewportEl.addEventListener("wheel", event => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        const rect = viewportEl.getBoundingClientRect();
+        this.view = zoomAt(this.view, { x: event.clientX - rect.left, y: event.clientY - rect.top }, Math.exp(-event.deltaY * 0.0015));
+      } else {
+        this.view = pan(this.view, -event.deltaX, -event.deltaY);
+      }
+      applyView();
+    }, { passive: false });
+    viewportEl.addEventListener("keydown", event => {
+      if (event.target !== viewportEl) return;
+      if (event.key === "+" || event.key === "=") this.view = zoomAt(this.view, center(), 1.2);
+      else if (event.key === "-") this.view = zoomAt(this.view, center(), 1 / 1.2);
+      else if (event.key === "0") this.view = fitToNodes(shown, viewportEl.clientWidth, viewportEl.clientHeight);
+      else return;
+      event.preventDefault(); applyView();
+    });
+    applyView();
+  }
+
+  private renderCardActions(card: HTMLElement, node: LegacyNode, nodes: readonly LegacyNode[]): void {
+    const note = this.app.vault.getAbstractFileByPath(node.path);
+    const actions = card.createDiv({ cls: "vam2-card-actions" });
+    if (note instanceof TFile) {
+      actions.createEl("button", { text: "Open note" }).addEventListener("click", () => {
+        void this.app.workspace.getLeaf(true).openFile(note);
+      });
+    }
+    const parentPicker = actions.createEl("select", { attr: { "aria-label": "Parent topic" } });
+    parentPicker.createEl("option", { text: "Root", value: "" });
+    for (const candidate of nodes) {
+      if (candidate.id !== node.id) parentPicker.createEl("option", { text: topicLabel(candidate), value: candidate.id });
+    }
+    parentPicker.value = node.parentId ?? "";
+    actions.createEl("button", { text: "Set parent" }).addEventListener("click", () => {
+      const parentId = parentPicker.value || null;
+      if (parentId !== node.parentId && window.confirm("Save new parent relationship?")) {
+        void this.editLegacy({ type: "reparent", id: node.id, parentId });
+      }
+    });
+    actions.createEl("button", { text: node.collapsed ? "Expand" : "Collapse" }).addEventListener("click", () => {
+      void this.editLegacy({ type: "collapse", id: node.id, collapsed: !node.collapsed });
+    });
+    actions.createEl("button", { text: "Remove" }).addEventListener("click", () => {
+      if (window.confirm("Remove this node and its descendants from the map? Notes will not be deleted.")) {
+        void this.editLegacy({ type: "remove-node", id: node.id });
+      }
+    });
   }
 
   private render(): void {
@@ -86,7 +232,7 @@ class MapView extends ItemView {
           void this.editLegacy({ type: "rename-map", title: titleInput.value });
         }
       });
-      root.createEl("p", { text: this.legacy.map.nodes.length + " topics · select a card to move or collapse. Changes are saved only after confirmation." });
+      root.createEl("p", { text: this.legacy.map.nodes.length + " topics · drag cards or use arrow keys to move (undoable). Drag the background to pan, Ctrl+wheel to zoom." });
       const addRow = root.createDiv({ cls: "vam2-title-editor" });
       const notePicker = addRow.createEl("select");
       notePicker.createEl("option", { text: "Choose an existing Markdown note", value: "" });
@@ -96,79 +242,12 @@ class MapView extends ItemView {
       }
       addRow.createEl("button", { text: "Add note to map" }).addEventListener("click", () => {
         if (!notePicker.value || !window.confirm("Add this existing note to Map.md?")) return;
-        const nodes = this.legacy?.map.nodes ?? [];
-        const x = nodes.length ? Math.max(...nodes.map(node => node.x)) + 300 : 0;
-        void this.editLegacy({ type: "add-node", id: crypto.randomUUID(), path: notePicker.value, parentId: null, x, y: 0 });
+        const at = placeNewNode(this.legacy?.map.nodes ?? [], null);
+        void this.editLegacy({ type: "add-node", id: crypto.randomUUID(), path: notePicker.value, parentId: null, x: at.x, y: at.y });
       });
-      const viewport = root.createDiv({ cls: "vam2-canvas-viewport" });
-      const canvas = viewport.createDiv({ cls: "vam2-canvas" });
-      const nodes = this.legacy.map.nodes;
-      const minX = Math.min(0, ...nodes.map(node => node.x));
-      const minY = Math.min(0, ...nodes.map(node => node.y));
-      const maxX = Math.max(500, ...nodes.map(node => node.x + 240));
-      const maxY = Math.max(350, ...nodes.map(node => node.y + 100));
-      canvas.style.width = (maxX - minX + 80) + "px";
-      canvas.style.height = (maxY - minY + 80) + "px";
-      const byId = new Map(nodes.map(node => [node.id, node]));
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", "vam2-connections");
-      svg.setAttribute("width", String(maxX - minX + 80));
-      svg.setAttribute("height", String(maxY - minY + 80));
-      for (const node of nodes) {
-        const parent = node.parentId ? byId.get(node.parentId) : undefined;
-        if (!parent) continue;
-        const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const x1 = parent.x - minX + 280, y1 = parent.y - minY + 70;
-        const x2 = node.x - minX + 40, y2 = node.y - minY + 70;
-        const mid = (x1 + x2) / 2;
-        line.setAttribute("d", "M " + x1 + " " + y1 + " C " + mid + " " + y1 + ", " + mid + " " + y2 + ", " + x2 + " " + y2);
-        line.setAttribute("fill", "none");
-        line.setAttribute("stroke", "currentColor");
-        line.setAttribute("stroke-width", "2");
-        svg.appendChild(line);
-      }
-      canvas.appendChild(svg);
-      for (const node of nodes) {
-        const card = canvas.createDiv({ cls: "vam2-topic-card" });
-        card.style.left = (node.x - minX + 40) + "px";
-        card.style.top = (node.y - minY + 40) + "px";
-        card.createEl("strong", { text: topicLabel(node) });
-        card.createEl("small", { text: node.id });
-        const note = this.app.vault.getAbstractFileByPath(node.path);
-        if (note instanceof TFile) {
-          card.createEl("button", { text: "Open note" }).addEventListener("click", () => {
-            void this.app.workspace.getLeaf(true).openFile(note);
-          });
-        }
-        const actions = card.createDiv({ cls: "vam2-card-actions" });
-        const parentPicker = actions.createEl("select");
-        parentPicker.createEl("option", { text: "Root", value: "" });
-        for (const candidate of nodes) {
-          if (candidate.id !== node.id) {
-            parentPicker.createEl("option", { text: topicLabel(candidate), value: candidate.id });
-          }
-        }
-        parentPicker.value = node.parentId ?? "";
-        actions.createEl("button", { text: "Set parent" }).addEventListener("click", () => {
-          const parentId = parentPicker.value || null;
-          if (parentId !== node.parentId && window.confirm("Save new parent relationship?")) {
-            void this.editLegacy({ type: "reparent", id: node.id, parentId });
-          }
-        });
-        actions.createEl("button", { text: "Remove" }).addEventListener("click", () => {
-          if (window.confirm("Remove this node and its descendants from the map? Notes will not be deleted.")) {
-            void this.editLegacy({ type: "remove-node", id: node.id });
-          }
-        });
-        actions.createEl("button", { text: node.collapsed ? "Expand" : "Collapse" }).addEventListener("click", () => {
-          if (window.confirm("Save collapse state to Map.md?")) void this.editLegacy({ type: "collapse", id: node.id, collapsed: !node.collapsed });
-        });
-        actions.createEl("button", { text: "Move →" }).addEventListener("click", () => {
-          if (window.confirm("Move this topic 80px right and save Map.md?")) void this.editLegacy({ type: "move", id: node.id, x: node.x + 80, y: node.y });
-        });
-      }
+      this.renderCanvas(root, this.legacy.map.nodes);
       root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
-        this.legacy = null; this.legacyPath = null; this.history = null; this.render();
+        this.legacy = null; this.legacyPath = null; this.history = null; this.view = sanitizeViewport(undefined); this.render();
       });
       return;
     }
