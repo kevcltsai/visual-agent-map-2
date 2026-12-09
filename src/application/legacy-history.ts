@@ -1,5 +1,5 @@
 import { readLegacyMap } from "../adapters/legacy-map";
-import { patchLegacyMap, type LegacyEdit } from "../adapters/legacy-edit";
+import { patchLegacyMap, patchLegacyMapBatch, type LegacyEdit } from "../adapters/legacy-edit";
 
 /**
  * Undo/redo history for a single legacy Map.md document.
@@ -50,6 +50,17 @@ async function replaceGuarded(read: ReadText, write: WriteText, expected: string
 /** Applies an edit to the current snapshot, writes it guardedly, and records it. */
 export async function applyLegacyEdit(history: LegacyHistory, read: ReadText, write: WriteText, edit: LegacyEdit): Promise<LegacyHistory> {
   const next = patchLegacyMap(history.present, edit);
+  if (next === history.present) return history;
+  await replaceGuarded(read, write, history.present, next);
+  return recordLegacyState(history, next);
+}
+
+/**
+ * Applies a batch of edits atomically: either every edit validates and one guarded write
+ * produces a single undo entry, or nothing is written and history is unchanged.
+ */
+export async function applyLegacyEdits(history: LegacyHistory, read: ReadText, write: WriteText, edits: readonly LegacyEdit[]): Promise<LegacyHistory> {
+  const next = patchLegacyMapBatch(history.present, edits);
   if (next === history.present) return history;
   await replaceGuarded(read, write, history.present, next);
   return recordLegacyState(history, next);
