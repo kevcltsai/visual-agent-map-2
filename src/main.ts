@@ -7,6 +7,8 @@ import { freeExportPath, legacyToTopicMap } from "./adapters/legacy-topic-map";
 import { exportMapToHtml } from "./features/export/html-export";
 import { ensureBackup, planRestore } from "./application/backup";
 import { mapKeyAction, planNewTopicNote } from "./features/canvas/map-actions";
+import { planNewMap } from "./features/canvas/new-map";
+import { retargetMapForRename } from "./features/canvas/rename-follow";
 import { applyLegacyEdit, canRedo, canUndo, compareAndSwap, createLegacyHistory, recordLegacyState, reconcileExternal, redoLegacy, undoLegacy, type LegacyHistory, type ReadText, type WriteText } from "./application/legacy-history";
 
 const VIEW_TYPE = "vam2-map";
@@ -30,9 +32,29 @@ class MapView extends ItemView {
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       if (oldPath === this.legacyPath) { this.legacyPath = file.path; this.backedUp = null; }
+      else void this.followRename(oldPath, file.path);
     }));
     this.render();
   }
+
+  /** Keeps node links valid when a referenced note or folder is renamed; one undoable, guarded write. */
+  private async followRename(oldPath: string, newPath: string): Promise<void> {
+    if (!this.history || !this.legacyPath) return;
+    try { if (retargetMapForRename(this.history.present, oldPath, newPath) === null) return; }
+    catch (error) { new Notice("Map not updated for rename: " + String(error)); return; }
+    await this.transition(async (history, read, write) => {
+      const next = retargetMapForRename(history.present, oldPath, newPath);
+      if (next === null) return history;
+      if (await read() !== history.present) throw new Error("Map changed on disk; reload before editing");
+      await write(next);
+      return recordLegacyState(history, next);
+    });
+  }
+
+  /** Public entry points for palette commands. */
+  async openMapFile(file: TFile): Promise<void> { await this.openLegacy(file); }
+  undo(): void { if (this.history && canUndo(this.history)) void this.transition(undoLegacy); }
+  redo(): void { if (this.history && canRedo(this.history)) void this.transition(redoLegacy); }
 
   private closeLegacy(): void {
     this.legacy = null; this.legacyPath = null; this.history = null; this.backedUp = null; this.view = sanitizeViewport(undefined); this.render();
@@ -396,10 +418,32 @@ export default class Vam2Plugin extends Plugin {
     this.registerView(VIEW_TYPE, leaf => new MapView(leaf));
     this.addRibbonIcon("network", "Open VAM 2.0", () => { void this.activateView(); });
     this.addCommand({ id: "open-map", name: "Open experimental map", callback: () => { void this.activateView(); } });
+    this.addCommand({ id: "create-map", name: "Create new map", callback: () => { void this.createMap(); } });
+    this.addCommand({ id: "undo-map-edit", name: "Undo map edit", callback: () => { this.mapView()?.undo(); } });
+    this.addCommand({ id: "redo-map-edit", name: "Redo map edit", callback: () => { this.mapView()?.redo(); } });
   }
-  private async activateView(): Promise<void> {
+  private mapView(): MapView | null {
+    const view = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0]?.view;
+    return view instanceof MapView ? view : null;
+  }
+  /** Create-only: never overwrites an existing file. */
+  private async createMap(): Promise<void> {
+    try {
+      const active = this.app.workspace.getActiveFile();
+      const folder = active?.parent?.path && active.parent.path !== "/" ? active.parent.path : "";
+      const plan = planNewMap("Untitled map", folder, path => this.app.vault.getAbstractFileByPath(path) !== null, () => crypto.randomUUID());
+      const file = await this.app.vault.create(plan.path, plan.markdown);
+      new Notice("Created map " + file.path);
+      const view = await this.activateView();
+      if (view) await view.openMapFile(file);
+    } catch (error) {
+      new Notice("Could not create map: " + String(error));
+    }
+  }
+  private async activateView(): Promise<MapView | null> {
     const leaf = this.app.workspace.getLeaf(true);
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
     await this.app.workspace.revealLeaf(leaf);
+    return leaf.view instanceof MapView ? leaf.view : null;
   }
 }
