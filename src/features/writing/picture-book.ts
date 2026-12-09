@@ -10,6 +10,8 @@ export interface PictureBookPage {
   /** Optional narrative text (e.g. supplied by a writer or AI provider). */
   readonly text: string;
   readonly image: ImageAnchor | null;
+  /** Chapter title when the book was built from an outline. */
+  readonly chapter?: string;
 }
 
 export interface PictureBook {
