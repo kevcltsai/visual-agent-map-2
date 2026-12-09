@@ -5,6 +5,9 @@
  */
 export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> = {
   en: {
+    "writing.command.name": "Export ebook (review outline)",
+    "writing.command.noMap": "Open a map first.",
+    "writing.command.exportFailed": "Ebook export failed: {error}",
     "writing.outline.title": "Review book outline",
     "writing.outline.bookTitle": "Book title",
     "writing.outline.chapter": "Chapter {n}",
@@ -29,6 +32,9 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "writing.blocked.no-topics": "No chapter contains any topic.",
   },
   "zh-TW": {
+    "writing.command.name": "匯出電子書（檢閱大綱）",
+    "writing.command.noMap": "請先開啟地圖。",
+    "writing.command.exportFailed": "電子書匯出失敗：{error}",
     "writing.outline.title": "檢視書籍大綱",
     "writing.outline.bookTitle": "書名",
     "writing.outline.chapter": "第 {n} 章",
@@ -53,6 +59,9 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "writing.blocked.no-topics": "沒有任何章節包含主題。",
   },
   "zh-CN": {
+    "writing.command.name": "导出电子书（审阅大纲）",
+    "writing.command.noMap": "请先打开地图。",
+    "writing.command.exportFailed": "电子书导出失败：{error}",
     "writing.outline.title": "查看书籍大纲",
     "writing.outline.bookTitle": "书名",
     "writing.outline.chapter": "第 {n} 章",
