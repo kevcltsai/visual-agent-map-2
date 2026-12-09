@@ -36,3 +36,17 @@ test("rename preserves unrelated markdown and rejects empty titles", () => {
   assert.ok(renamed.startsWith("---\nvisual-agent-map: true"));
   assert.throws(() => patchLegacyMap(fixture, { type: "rename-map", title: " " }), /Invalid map title/);
 });
+
+test("add node and remove its descendants without deleting notes", () => {
+  const added = patchLegacyMap(fixture, { type: "add-node", id: "new", path: "Notes/new.md", parentId: "rich", x: 600, y: 200 });
+  assert.match(added, /"id": "new"/);
+  const removed = patchLegacyMap(added, { type: "remove-node", id: "rich" });
+  assert.doesNotMatch(removed, /"id": "rich"/);
+  assert.doesNotMatch(removed, /"id": "new"/);
+  assert.match(removed, /"id": "root"/);
+});
+test("add node rejects duplicates and unknown parents", () => {
+  const base = { type: "add-node", id: "new", path: "Notes/new.md", parentId: null, x: 0, y: 0 };
+  assert.throws(() => patchLegacyMap(fixture, { ...base, id: "root" }), /duplicate/);
+  assert.throws(() => patchLegacyMap(fixture, { ...base, parentId: "missing" }), /Missing parent/);
+});
