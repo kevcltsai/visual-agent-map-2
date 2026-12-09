@@ -1,7 +1,7 @@
 import type { TopicMap } from "../../domain/map";
 import type { AgentProvider } from "../agents/provider";
 import type { ImageAnchor } from "../images/image-anchors";
-import { authorChapters, chapterTextMap, type ChapterSource } from "./chapter-author";
+import { authorChapters, chapterTextMap, type AuthoredChapter, type ChapterSource } from "./chapter-author";
 import type { BookOutline } from "./outline";
 import {
   abandonBook, removeChapter, renameChapter, renderBook, reorderChapter, setBookTitle, startOutline, useFallback,
@@ -73,6 +73,11 @@ export interface BookFlowDeps {
   readonly exportBook: (html: string, title: string) => Promise<string>;
   readonly onChange?: (state: BookFlowState) => void;
   /**
+   * BOOK-05 (opt-in): checked after authoring and before rendering. A non-null message blocks the
+   * export (nothing is written) and stays visible as the review error.
+   */
+  readonly validate?: (outline: BookOutline, chapters: readonly AuthoredChapter[] | null) => string | null;
+  /**
    * BOOK-02 (opt-in): author chapter text before export. `sources` lists topics in confirmed
    * outline order; `provider` null means note text / title only. Cancel during authoring exports nothing.
    */
@@ -137,6 +142,7 @@ export function createBookFlow(deps: BookFlowDeps): BookFlow {
       }
       const outline = current.book.outline;
       let renderOptions = deps.renderOptions;
+      let authoredChapters: readonly AuthoredChapter[] | null = null;
       if (deps.chapters) {
         const before = current;
         controller = new AbortController();
@@ -164,7 +170,13 @@ export function createBookFlow(deps: BookFlowDeps): BookFlow {
           return { ok: false, error: "Cancelled" };
         }
         set(before);
+        authoredChapters = authored.chapters;
         renderOptions = { ...deps.renderOptions, text: { ...deps.renderOptions?.text, ...chapterTextMap(authored.chapters) } };
+      }
+      const blocked = deps.validate?.(outline, authoredChapters) ?? null;
+      if (blocked) {
+        set({ ...current, error: blocked });
+        return { ok: false, error: blocked };
       }
       let html: string;
       try {

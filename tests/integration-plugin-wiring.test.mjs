@@ -92,23 +92,25 @@ test("wave commands are registered and inert with no open map: zero vault writes
   await plugin.onload();
   const mine = M.obs.calls.commands.slice(before);
   const ids = mine.map(c => c.id);
-  for (const id of ["pick-map", "search-map", "expand-topic", "export-ebook-reviewed", "restore-backup", "open-map", "fit-map", "create-topic-note", "edit-map-with-instruction", "research-branch"]) assert.ok(ids.includes(id), id);
+  for (const id of ["pick-map", "search-map", "expand-topic", "export-ebook-reviewed", "restore-backup", "open-map", "fit-map", "create-topic-note", "edit-map-with-instruction", "research-branch", "focus-branch", "clear-focus", "reparent-selection", "remove-selection", "build-issue-tree", "workspace-report"]) assert.ok(ids.includes(id), id);
   assert.equal(new Set(ids).size, ids.length, "duplicate command id");
   const modalsBefore = (M.obs.calls.modals ?? []).length;
   const noticesBefore = M.obs.calls.notices.length;
-  for (const id of ["pick-map", "search-map", "expand-topic", "export-ebook-reviewed", "restore-backup", "edit-map-with-instruction", "research-branch"]) mine.find(c => c.id === id).callback();
+  for (const id of ["pick-map", "search-map", "expand-topic", "export-ebook-reviewed", "restore-backup", "edit-map-with-instruction", "research-branch", "focus-branch", "clear-focus", "reparent-selection", "remove-selection", "build-issue-tree", "workspace-report"]) mine.find(c => c.id === id).callback();
   await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(writes, []);
   assert.equal(required.length, 0);
   assert.equal((M.obs.calls.modals ?? []).length, modalsBefore);
-  assert.ok(M.obs.calls.notices.length >= noticesBefore + 7, "each command explains why it did nothing");
+  assert.ok(M.obs.calls.notices.length >= noticesBefore + 9, "each command explains why it did nothing");
   plugin.onunload();
 });
 
 test("wave modules never call destructive vault APIs directly (Map.md writes go through ViewController)", async () => {
   const { readFile } = await import("node:fs/promises");
   for (const f of ["src/features/canvas/map-chat.ts", "src/features/canvas/chat-plan.ts", "src/features/research/research-command.ts",
-    "src/features/research/research-notes.ts", "src/features/writing/chapter-author.ts", "src/application/backup-retention.ts", "src/ui/lane-modals.ts"]) {
+    "src/features/research/research-notes.ts", "src/features/writing/chapter-author.ts", "src/application/backup-retention.ts", "src/ui/lane-modals.ts",
+    "src/features/canvas/selection.ts", "src/features/canvas/branch-commands.ts", "src/features/research/issue-tree.ts",
+    "src/features/research/issue-tree-command.ts", "src/application/workspace-report.ts", "src/features/writing/book-validation.ts"]) {
     const src = await readFile(new URL("../" + f, import.meta.url), "utf8");
     assert.doesNotMatch(src, /\b(vault|adapter|fileManager)\??\.(modify|process|delete|trash|rename|renameFile|trashFile)\b/, f);
   }

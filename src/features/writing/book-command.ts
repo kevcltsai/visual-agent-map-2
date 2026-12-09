@@ -4,7 +4,8 @@ import type { AgentProvider } from "../agents/provider";
 import type { ImageAnchor } from "../images/image-anchors";
 import { createBookFlow, type BookFlow, type BookFlowState } from "./book-flow";
 import { messages } from "./messages";
-import type { ChapterSource } from "./chapter-author";
+import type { AuthoredChapter, ChapterSource } from "./chapter-author";
+import { validateBook } from "./book-validation";
 import type { BookOutline } from "./outline";
 import type { TopicMap } from "../../domain/map";
 import { handleOutlineReviewEvent, outlineReviewView, type OutlineReviewEvent, type OutlineReviewOutcome, type OutlineReviewView } from "./outline-review";
@@ -95,6 +96,19 @@ export async function chapterSources(doc: LegacyDocument, map: TopicMap, outline
   return out;
 }
 
+/**
+ * BOOK-05: blocker text for the review modal, or null when export may proceed. Without authored
+ * chapters (no note reader) each topic title stands in for its text, so only structural problems block.
+ */
+export function bookBlockerMessage(map: TopicMap, outline: BookOutline, chapters: readonly AuthoredChapter[] | null, t: Translate): string | null {
+  const titles = new Map(map.topics.map(x => [x.id, x.title] as const));
+  const texts = chapters ?? map.topics.map(x => ({ topicId: x.id, title: x.title, markdown: titles.get(x.id) ?? x.id, origin: "fallback" as const }));
+  const blockers = validateBook(outline, texts, { knownTopicIds: new Set(titles.keys()) }).filter(i => i.level === "blocker");
+  if (!blockers.length) return null;
+  const lines = blockers.map(i => t("writing.issue." + i.code, { chapter: (i.chapter ?? 0) + 1 }));
+  return t("writing.issue.blocked") + " " + [...new Set(lines)].join(" ");
+}
+
 /** Builds a review session for the active map, or notifies and returns null when no map is open. */
 export function startBookReview(deps: BookCommandDeps): BookReviewSession | null {
   const t = deps.t ?? defaultTranslate;
@@ -119,6 +133,7 @@ export function startBookReview(deps: BookCommandDeps): BookReviewSession | null
       concurrency: deps.chapterConcurrency,
       sources: outline => chapterSources(doc, map, outline, deps.readNote!),
     } : undefined,
+    validate: (outline, chapters) => bookBlockerMessage(map, outline, chapters, t),
     onChange: state => { const v = outlineReviewView(state); for (const l of listeners) l(v); },
   });
   let closed = false;

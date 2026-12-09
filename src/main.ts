@@ -26,10 +26,15 @@ import { registerExpandCommand } from "./features/research/expand-command";
 import { registerBookOutline, defaultTranslate } from "./features/writing/book-command";
 import { listBackupsForRestore, type BackupRestoreDeps } from "./application/backup-browser";
 import { compatibilityText } from "./features/i18n/compatibility";
-import { BackupPickerModal, BookOutlineModal, ChatModal, ExpandModal, ResearchProgressModal, confirmDialog } from "./ui/lane-modals";
+import { BackupPickerModal, BookOutlineModal, ChatModal, ExpandModal, IssueTreeModal, ResearchProgressModal, WorkspaceReportModal, confirmDialog } from "./ui/lane-modals";
 import { MAP_CHAT_MESSAGES, registerMapChat } from "./features/canvas/map-chat";
 import { registerCatalog, getLocale } from "./features/canvas/i18n";
 import { registerResearchCommand, researchTranslate } from "./features/research/research-command";
+import { emptySelection, pruneSelection, toggle as toggleSelection, type Selection } from "./features/canvas/selection";
+import { registerBranchCommands } from "./features/canvas/branch-commands";
+import { registerIssueTreeCommand } from "./features/research/issue-tree-command";
+import { issueTreeTranslate, type IssueLocale } from "./features/research/issue-tree";
+import { registerWorkspaceReport } from "./application/workspace-report";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -105,6 +110,14 @@ class MapView extends ItemView {
 
   /** Last card focused or clicked; the target for "Expand topic". View-only state. */
   private selectedId: string | null = null;
+  /** MAP-06: multi-selection (Shift/Cmd/Ctrl-click toggles) and the view-only branch focus filter. */
+  private selection: Selection = emptySelection();
+  private focusIds: ReadonlySet<string> | null = null;
+  currentSelection(): Selection {
+    return this.legacy ? pruneSelection(this.selection, this.legacy.map.nodes) : emptySelection();
+  }
+  /** View-only: never writes Map.md. */
+  setFocus(ids: ReadonlySet<string> | null): void { this.focusIds = ids && ids.size ? ids : null; this.render(); }
   selectedNodeId(): string | null { return this.legacy && this.selectedId && this.legacy.map.nodes.some(n => n.id === this.selectedId) ? this.selectedId : null; }
   currentDoc(): LegacyDocument | null { return this.legacy; }
   mapController(): ViewController | null { return this.legacy ? this.controller : null; }
@@ -175,12 +188,23 @@ class MapView extends ItemView {
   private adopt(text: string): void {
     try { this.legacy = readLegacyMap(text); }
     catch (error) { new Notice(t("canvas.notice.invalid", { error: String(error) })); }
+    // MAP-06: ids removed by an undo, redo or external edit drop out of the selection and focus.
+    if (this.legacy) {
+      const nodes = this.legacy.map.nodes;
+      this.selection = pruneSelection(this.selection, nodes);
+      if (this.focusIds) {
+        const live = new Set(nodes.map(n => n.id));
+        const kept = new Set([...this.focusIds].filter(id => live.has(id)));
+        this.focusIds = kept.size ? kept : null;
+      }
+    }
     this.render();
   }
 
   private closeLegacy(): void {
     this.controller.close();
     this.searchOpen = false; this.searchQuery = "";
+    this.selection = emptySelection(); this.focusIds = null;
     this.legacy = null; this.legacyPath = null; this.view = sanitizeViewport(undefined); this.render();
   }
 
@@ -279,7 +303,8 @@ class MapView extends ItemView {
       this.view = fitToNodes(visibleNodes(nodes), viewportEl.clientWidth, viewportEl.clientHeight); applyView();
     });
 
-    const shown = visibleNodes(nodes);
+    const focus = this.focusIds;
+    const shown = visibleNodes(nodes).filter(n => !focus || focus.has(n.id));
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "vam2-connections");
     layer.appendChild(svg);
@@ -324,8 +349,13 @@ class MapView extends ItemView {
         const edit = nudge(node, event.key, event.shiftKey ? 100 : 20);
         if (edit) { event.preventDefault(); void this.editLegacy(edit); }
       });
+      if (this.selection.ids.has(node.id)) card.addClass("is-selected");
       card.addEventListener("pointerdown", event => {
         this.selectedId = node.id;
+        if (event.button === 0 && !(event.target as HTMLElement).closest("button, select, input")) {
+          this.selection = toggleSelection(this.selection, node.id, event.shiftKey || event.metaKey || event.ctrlKey);
+          for (const c of Array.from(layer.querySelectorAll<HTMLElement>(".vam2-topic-card"))) c.toggleClass("is-selected", this.selection.ids.has(c.dataset.nodeId ?? ""));
+        }
         if (event.button !== 0 || (event.target as HTMLElement).closest("button, select, input")) return;
         event.stopPropagation();
         let drag = beginDrag(node, { x: event.clientX, y: event.clientY });
@@ -534,7 +564,7 @@ export default class Vam2Plugin extends Plugin {
         process: async (path, fn) => { const f = vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("missing: " + path); await vault.process(f, fn); },
         backups: vaultBackupStore(this.app),
         now: () => new Date(),
-      }, oldPath, newPath, skip);
+      }, oldPath, newPath, skip, { yieldEvery: 50, yieldFn: () => new Promise<void>(r => { window.setTimeout(r, 0); }) });
       if (result.repaired.length) new Notice("Updated links in " + result.repaired.length + " map(s) after rename");
       if (result.conflicts.length) new Notice("Could not update map(s) after rename (not retried): " + result.conflicts.join(", "), 10000);
     }).catch(error => { new Notice("Map rename repair failed: " + String(error)); });
@@ -630,6 +660,30 @@ export default class Vam2Plugin extends Plugin {
       researchModal.open();
       void run.result.finally(() => { researchModal = null; });
     });
+    // AI-04: issue tree → review → create-only notes (one linking edit) → optional Research all.
+    const issueLocale = (): IssueLocale => { const l = getLocale(); return l === "zh-TW" || l === "zh-CN" ? l : "en"; };
+    registerIssueTreeCommand(this, {
+      access, provider: () => this.registry.current(), t: rt, exists, createNote: createOnly, locale: issueLocale(),
+      onProgress: (done, total) => { researchModal?.progress(done, total); },
+    }, () => this.mapView()?.selectedNodeId() ?? null, session => {
+      new IssueTreeModal(app, session, issueTreeTranslate(issueLocale()), run => {
+        researchModal = new ResearchProgressModal(app, run, rt);
+        researchModal.open();
+        void run.result.finally(() => { researchModal = null; });
+      }).open();
+    });
+    // MAP-06/MAP-07: selection/branch commands. fit-map and create-topic-note are already registered above.
+    const branchHost = { app, addCommand: (c: Parameters<Plugin["addCommand"]>[0]) => (c.id === "fit-map" || c.id === "create-topic-note") ? c : this.addCommand(c) };
+    registerBranchCommands(branchHost, access, () => this.mapView()?.currentSelection() ?? emptySelection(), {
+      fit: () => { this.mapView()?.fitMap(); },
+      createTopic: () => { this.mapView()?.focusNewTopic(); },
+      setFocus: ids => { this.mapView()?.setFocus(ids); },
+    });
+    // DATA-03: read-only workspace report (no writes, no deletes).
+    registerWorkspaceReport(this, {
+      files: () => vault.getMarkdownFiles().map(f => ({ path: f.path, read: () => vault.cachedRead(f) })),
+      exists, notify, locale: () => getLocale(),
+    }, report => { new WorkspaceReportModal(app, report, (k, p) => compatibilityText(getLocale(), k, p)).open(); });
     const text = (k: string, p?: Readonly<Record<string, string | number>>) => compatibilityText("en", k, p);
     const backupDeps: BackupRestoreDeps = {
       ...access,

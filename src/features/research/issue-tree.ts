@@ -104,25 +104,28 @@ export function parseIssueTree(text: string, maxNodes = 40): { nodes: IssueNode[
   return { nodes, rejected };
 }
 
-export type IssueMessageKey = "commandName" | "generating" | "noIssues" | "failed" | "created" | "conflict" | "cancelled" | "existingPath";
+export type IssueMessageKey = "commandName" | "generating" | "noIssues" | "failed" | "created" | "conflict" | "cancelled" | "existingPath" | "create" | "researchAll" | "review";
 export const ISSUE_TREE_MESSAGES: Readonly<Record<IssueLocale, Readonly<Record<IssueMessageKey, string>>>> = {
   en: {
     commandName: "Build issue tree with AI…", generating: "Building issue tree…", noIssues: "The AI returned no usable issues.",
     failed: "Issue tree failed: {error}", created: "Issue tree: {created} notes created and linked, {skipped} skipped.",
     conflict: "The map changed on disk; issue notes were kept but not linked.", cancelled: "Issue tree cancelled.",
     existingPath: "Skipped existing note: {path}",
+    create: "Create notes", researchAll: "Research all created", review: "Select the issues to create as notes.",
   },
   "zh-TW": {
     commandName: "以 AI 建立議題樹…", generating: "正在建立議題樹…", noIssues: "AI 沒有回傳可用的議題。",
     failed: "議題樹失敗：{error}", created: "議題樹：已建立並連結 {created} 篇筆記，略過 {skipped} 個。",
     conflict: "地圖已在磁碟上變更；議題筆記已保留但未連結。", cancelled: "已取消議題樹。",
     existingPath: "已略過既有筆記：{path}",
+    create: "建立筆記", researchAll: "研究全部已建立項目", review: "請選擇要建立為筆記的議題。",
   },
   "zh-CN": {
     commandName: "用 AI 构建议题树…", generating: "正在构建议题树…", noIssues: "AI 没有返回可用的议题。",
     failed: "议题树失败：{error}", created: "议题树：已创建并链接 {created} 篇笔记，跳过 {skipped} 个。",
     conflict: "地图已在磁盘上更改；议题笔记已保留但未链接。", cancelled: "已取消议题树。",
     existingPath: "已跳过现有笔记：{path}",
+    create: "创建笔记", researchAll: "研究全部已创建项目", review: "请选择要创建为笔记的议题。",
   },
 };
 

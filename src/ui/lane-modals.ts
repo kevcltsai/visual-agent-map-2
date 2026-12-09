@@ -13,6 +13,8 @@ import type { BackupEntry } from "../application/backup-browser";
 import type { MapChatFlow } from "../features/canvas/map-chat";
 import type { ResearchRun } from "../features/research/research-command";
 import type { LegacyEdit } from "../adapters/legacy-edit";
+import type { IssueTreeSession } from "../features/research/issue-tree";
+import type { WorkspaceReport } from "../application/workspace-report";
 
 export type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -204,4 +206,82 @@ export class ResearchProgressModal extends Modal {
       this.run.cancel(); this.close();
     });
   }
+}
+
+/**
+ * AI-04: issue-tree review. Renders session state (polled while busy); Create and Research all are
+ * forwarded to the tested session. Closing the modal cancels generation/research; created notes stay.
+ */
+export class IssueTreeModal extends Modal {
+  private timer: number | null = null;
+  private last = "";
+  constructor(app: App, private readonly session: IssueTreeSession, private readonly t: Translate,
+    private readonly onResearch: (run: ResearchRun) => void) { super(app); }
+  onOpen(): void {
+    this.draw();
+    this.timer = window.setInterval(() => { this.draw(); }, 250);
+  }
+  onClose(): void {
+    if (this.timer !== null) window.clearInterval(this.timer);
+    this.timer = null;
+    const s = this.session.state;
+    if (s === "generating" || s === "review" || s === "idle") this.session.cancel();
+    this.contentEl.empty();
+  }
+  private draw(force = false): void {
+    const s = this.session;
+    const key = s.state + "|" + s.nodes.length + "|" + [...s.selected].join(",") + "|" + (s.error ?? "");
+    if (!force && key === this.last) return;
+    this.last = key;
+    const el = this.contentEl, t = this.t;
+    el.empty();
+    if (s.state === "generating" || s.state === "idle") { el.createEl("p", { text: t("generating") }); }
+    if (s.error) el.createEl("p", { text: t("failed", { error: s.error }) });
+    if (s.state === "review") {
+      el.createEl("p", { text: t("review") });
+      const depth = (k: string | null): number => { let d = 0; for (let c = s.nodes.find(n => n.key === k); c && d < 50; c = s.nodes.find(n => n.key === c!.parentKey)) d++; return d; };
+      for (const node of s.nodes) {
+        const row = el.createEl("label", { cls: "vam2-outline-row" });
+        row.style.paddingLeft = (depth(node.parentKey) * 16) + "px";
+        const box = row.createEl("input", { attr: { type: "checkbox" } });
+        box.checked = s.selected.has(node.key);
+        box.addEventListener("change", () => { s.toggle(node.key); this.draw(true); });
+        row.createSpan({ text: " " + node.title });
+      }
+    }
+    const bar = el.createDiv({ cls: "vam2-modal-actions" });
+    if (s.state === "review") {
+      const create = bar.createEl("button", { text: t("create"), cls: "mod-cta" });
+      create.disabled = s.selected.size === 0;
+      create.addEventListener("click", () => { create.disabled = true; void s.confirm().finally(() => { this.draw(true); }); });
+    }
+    if (s.state === "done") {
+      const research = bar.createEl("button", { text: t("researchAll") });
+      research.addEventListener("click", () => {
+        const run = s.researchAll();
+        if (run) { this.onResearch(run); this.close(); }
+      });
+    }
+    bar.createEl("button", { text: "✕" }).addEventListener("click", () => { this.close(); });
+  }
+}
+
+/** DATA-03: read-only workspace report. Lists maps, broken references and backups; changes nothing. */
+export class WorkspaceReportModal extends Modal {
+  constructor(app: App, private readonly report: WorkspaceReport, private readonly t: (key: string, vars?: Readonly<Record<string, string | number>>) => string) { super(app); }
+  onOpen(): void {
+    const r = this.report, el = this.contentEl, t = this.t;
+    el.empty();
+    el.createEl("h3", { text: t("compatibility.report.command") });
+    el.createEl("p", { text: t("compatibility.report.summary", {
+      maps: r.maps.length, broken: r.brokenRefs.length, invalid: r.invalidMaps.length,
+      backups: r.backups.reduce((n, b) => n + b.count, 0),
+    }) });
+    el.createEl("p", { text: t("compatibility.report.readOnly") });
+    const list = (items: readonly string[]) => { if (!items.length) return; const ul = el.createEl("ul"); for (const i of items.slice(0, 200)) ul.createEl("li", { text: i }); };
+    list(r.brokenRefs.map(b => b.mapPath + " → " + b.path));
+    list(r.invalidMaps.map(m => m.path + ": " + m.reason));
+    list(r.unreadable);
+  }
+  onClose(): void { this.contentEl.empty(); }
 }
