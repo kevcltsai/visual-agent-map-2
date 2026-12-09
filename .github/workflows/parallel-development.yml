@@ -1,0 +1,174 @@
+name: Parallel VAM 2 development
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Rounds per lane (four lanes run concurrently)"
+        type: choice
+        options: ["1", "2", "4"]
+        default: "1"
+      budget_usd:
+        description: "Total model budget per wave across all lanes and integration (USD)"
+        type: choice
+        options: ["2", "5", "10"]
+        default: "5"
+  push:
+    branches: [main]
+    paths: ["docs/AUTODEV-START"]
+permissions:
+  contents: read
+concurrency:
+  group: vam2-autodev
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      rounds: ${{ steps.plan.outputs.rounds }}
+      lane_budget: ${{ steps.plan.outputs.lane_budget }}
+      integration_budget: ${{ steps.plan.outputs.integration_budget }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          REQUESTED_ROUNDS: ${{ inputs.rounds || '1' }}
+          REQUESTED_BUDGET: ${{ inputs.budget_usd || '5' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if git show-ref --verify --quiet refs/remotes/origin/autodev/integration; then
+            base=$(git rev-parse refs/remotes/origin/autodev/integration)
+          else
+            base=$(git rev-parse refs/remotes/origin/autodev/run-48259867777)
+          fi
+          case "$REQUESTED_ROUNDS" in 1|2|4) ;; *) exit 1;; esac
+          case "$REQUESTED_BUDGET" in 2|5|10) ;; *) exit 1;; esac
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "rounds=$REQUESTED_ROUNDS" >> "$GITHUB_OUTPUT"
+          echo "lane_budget=$(awk -v b="$REQUESTED_BUDGET" 'BEGIN {printf "%.2f", b/5}')" >> "$GITHUB_OUTPUT"
+          echo "integration_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", b*r/5}')" >> "$GITHUB_OUTPUT"
+          echo "### Parallel plan: four lanes, $REQUESTED_ROUNDS round(s), total model cap USD $((REQUESTED_BUDGET * REQUESTED_ROUNDS))" >> "$GITHUB_STEP_SUMMARY"
+  develop:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [canvas, research, writing, compatibility]
+    env:
+      LANE: ${{ matrix.lane }}
+      ROUNDS: ${{ needs.prepare.outputs.rounds }}
+      LANE_BUDGET: ${{ needs.prepare.outputs.lane_budget }}
+      BASE_SHA: ${{ needs.prepare.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install tools
+        run: |
+          if test -f package-lock.json; then npm ci --no-audit --no-fund; else npm install --no-package-lock --no-audit --no-fund; fi
+          npm install --global @anthropic-ai/claude-code
+      - name: Develop and verify lane
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        shell: bash
+        run: |
+          test -n "$ANTHROPIC_API_KEY"
+          git show "$GITHUB_SHA:scripts/autodev-lane.sh" > "$RUNNER_TEMP/autodev-lane.sh"
+          bash "$RUNNER_TEMP/autodev-lane.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patch-${{ matrix.lane }}
+          path: ${{ runner.temp }}/vam2-patch/
+          if-no-files-found: error
+  integrate:
+    needs: [prepare, develop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: patch-*
+          path: ${{ runner.temp }}/patches
+          merge-multiple: true
+      - name: Combine four independently tested patches
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git config user.name "vam2-autodev[bot]"
+          git config user.email "vam2-autodev[bot]@users.noreply.github.com"
+          git switch -c autodev/integration
+          for lane in canvas research writing compatibility; do
+            patch="$RUNNER_TEMP/patches/$lane.patch"
+            test -f "$patch"
+            if test -s "$patch"; then
+              git apply --index --check "$patch"
+              git apply --index "$patch"
+              git commit -m "autodev: integrate $lane"
+            fi
+          done
+          if test -f package-lock.json; then npm ci --no-audit --no-fund; else npm install --no-package-lock --no-audit --no-fund; fi
+          npm install --global @anthropic-ai/claude-code
+      - name: Integration and acceptance evidence
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          INTEGRATION_BUDGET: ${{ needs.prepare.outputs.integration_budget }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          before=$(git rev-parse HEAD)
+          claude -p "$(cat docs/AUTODEV.md)
+
+          You are the integration engineer. Review all four lane changes, resolve API mismatches, wire usable features into the Obsidian view where safe, and fix regression failures. Update docs/PARITY.md with exact evidence, explicitly marking manual Obsidian checks unverified. Review undo/redo safety, especially concurrent reload and writes. Do not claim 90% unless verified. Modify only src/, tests/, styles.css and docs/PARITY.md, docs/ARCHITECTURE.md or docs/LEGACY-FORMAT.md. Do not change dependencies, CI, secrets, scripts, git history or push. Run full verification." --max-turns 30 --max-budget-usd "$INTEGRATION_BUDGET" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
+          git add -A
+          git merge-base --is-ancestor "$before" HEAD
+          git diff --no-renames --name-only -z "$before" -- | while IFS= read -r -d '' path; do
+            case "$path" in src/*|tests/*|styles.css|docs/PARITY.md|docs/ARCHITECTURE.md|docs/LEGACY-FORMAT.md) ;; *) echo "::error::Integration out-of-scope change: $path"; exit 1;; esac
+          done
+          if ! git diff --cached --quiet; then git commit -m "autodev: integrate UI and verify parity evidence"; fi
+          npm run check
+          npm test
+          npm run build
+      - name: Publish verified integration branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gh auth setup-git
+          git push origin HEAD:refs/heads/autodev/integration
+          if gh pr view autodev/integration --json url,state --jq 'select(.state=="OPEN") | .url'; then
+            existing=$(gh pr list --state open --head autodev/integration --json url --jq '.[0].url // empty')
+          else
+            existing=""
+          fi
+          if test -z "$existing"; then
+            if ! gh pr create --base main --head autodev/integration --title "VAM 2.0 parallel development integration" --body "Four lanes plus integration verification. Review before merge; manual Obsidian validation is still required."; then
+              echo "::warning::Branch published; automatic PR creation denied"
+              echo "Create or review PR: https://github.com/${GITHUB_REPOSITORY}/compare/main...autodev/integration?expand=1" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+          echo "Verified integration branch: https://github.com/${GITHUB_REPOSITORY}/tree/autodev/integration" >> "$GITHUB_STEP_SUMMARY"
