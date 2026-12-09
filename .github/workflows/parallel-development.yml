@@ -155,6 +155,9 @@ jobs:
           path: ${{ runner.temp }}/vam2-patch/
           if-no-files-found: error
   integrate:
+    outputs:
+      decision: ${{ steps.decision.outputs.decision }}
+      candidate: ${{ steps.decision.outputs.candidate }}
     if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
     needs: [prepare, plan-spec, develop]
     runs-on: ubuntu-latest
@@ -206,6 +209,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           before=$(git rev-parse HEAD)
+          mkdir -p "$RUNNER_TEMP/acceptance"
           claude -p "$(git show "$GITHUB_SHA:docs/AUTODEV.md")
 
           Release acceptance gate:
@@ -214,7 +218,7 @@ jobs:
           Shared technical specification:
           $(cat "$RUNNER_TEMP/spec/TECH-SPEC.md")
 
-          You are the integration engineer. Review all four lane changes, resolve API mismatches, wire usable features into the Obsidian view where safe, and fix regression failures. Update docs/PARITY.md with exact evidence, explicitly marking manual Obsidian checks unverified. Review undo/redo safety, especially concurrent reload and writes. Do not claim 100% unless every audited baseline workflow is implemented and verified; partial, missing, or unverified workflows count as incomplete. Modify only src/, tests/, styles.css and docs/PARITY.md, docs/ARCHITECTURE.md or docs/LEGACY-FORMAT.md. Do not change dependencies, CI, secrets, scripts, git history or push. Run full verification." --max-turns 30 --max-budget-usd "$INTEGRATION_BUDGET" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
+          You are the integration engineer. Review all four lane changes, resolve API mismatches, wire usable features into the Obsidian view where safe, and fix regression failures. Update docs/PARITY.md with exact evidence, explicitly marking manual Obsidian checks unverified. Review undo/redo safety, especially concurrent reload and writes. Do not claim 100% unless every audited baseline workflow is implemented and verified; partial, missing, or unverified workflows count as incomplete. Modify only src/, tests/, styles.css and docs/PARITY.md, docs/ARCHITECTURE.md or docs/LEGACY-FORMAT.md. Do not change dependencies, CI, secrets, scripts, git history or push. Run full verification. Finally write one line to $RUNNER_TEMP/acceptance/continuation.txt: CONTINUE if additional implementation work remains; MANUAL if only manual acceptance remains; BLOCKED if a safety or dependency problem prevents useful progress. Never use MANUAL while implementation gaps remain. The controller will independently stop on no implementation progress." --max-turns 30 --max-budget-usd "$INTEGRATION_BUDGET" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
           git add -A
           git merge-base --is-ancestor "$before" HEAD
           git diff --no-renames --name-only -z "$before" -- | while IFS= read -r -d '' path; do
@@ -228,6 +232,24 @@ jobs:
           cp "$RUNNER_TEMP/spec/TECH-SPEC.md" "$RUNNER_TEMP/acceptance/"
           cp docs/PARITY.md "$RUNNER_TEMP/acceptance/"
           git rev-parse HEAD > "$RUNNER_TEMP/acceptance/candidate-sha.txt"
+      - name: Evaluate continuation
+        id: decision
+        env:
+          BASE_SHA: ${{ needs.prepare.outputs.base }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          decision=BLOCKED
+          if test -f "$RUNNER_TEMP/acceptance/continuation.txt"; then
+            decision=$(tr -d '\r\n' < "$RUNNER_TEMP/acceptance/continuation.txt")
+          fi
+          case "$decision" in CONTINUE|MANUAL|BLOCKED) ;; *) decision=BLOCKED;; esac
+          if git diff --quiet "$BASE_SHA" HEAD -- src/ tests/ styles.css; then
+            decision=NO_PROGRESS
+          fi
+          echo "decision=$decision" >> "$GITHUB_OUTPUT"
+          echo "candidate=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "### Continuation decision: $decision" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: acceptance-evidence
@@ -254,3 +276,43 @@ jobs:
             fi
           fi
           echo "Verified integration branch: https://github.com/${GITHUB_REPOSITORY}/tree/autodev/integration" >> "$GITHUB_STEP_SUMMARY"
+
+  continue-wave:
+    needs: [prepare, integrate]
+    if: github.run_attempt == 1 && needs.integrate.result == 'success' && needs.integrate.outputs.decision == 'CONTINUE'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Dispatch the next authorized wave
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.integrate.outputs.candidate }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          repo="$GITHUB_REPOSITORY"
+          used=$(gh api --paginate "repos/$repo/git/matching-refs/tags/vam2-budget-20261209-wave-" --jq '.[].ref' | awk 'NF {n++} END {print n+0}')
+          if (( used >= 20 )); then
+            echo "### STOP: US$100 reservation envelope exhausted" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          current=$(gh api "repos/$repo/git/ref/heads/autodev/integration" --jq '.object.sha')
+          if [[ "$current" != "$CANDIDATE" ]]; then
+            echo "::error::Candidate moved after verification; stop for manager review"
+            exit 1
+          fi
+          pr=$(gh pr list --repo "$repo" --state open --head autodev/integration --json number --jq '.[0].number // 0')
+          if [[ "$pr" != 3 ]]; then
+            echo "::error::Canonical PR #3 is not open; stop for manager review"
+            exit 1
+          fi
+          pending=$(gh run list --repo "$repo" --workflow parallel-development.yml --limit 100 --json databaseId,status --jq '[.[] | select(.databaseId != '${GITHUB_RUN_ID}' and .status != "completed")] | length')
+          if (( pending > 0 )); then
+            echo "### Another wave already pending; do not dispatch" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run parallel-development.yml --repo "$repo" --ref main
+          echo "### Next wave dispatched; budget reserved so far: US$((used * 5))/100" >> "$GITHUB_STEP_SUMMARY"
