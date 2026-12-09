@@ -96,6 +96,12 @@ class MapView extends ItemView {
         card.style.top = (node.y - minY + 40) + "px";
         card.createEl("strong", { text: node.path.split("/").pop()?.replace(/\\.md$/i, "") || node.id });
         card.createEl("small", { text: node.id });
+        const note = this.app.vault.getAbstractFileByPath(node.path);
+        if (note instanceof TFile) {
+          card.createEl("button", { text: "Open note" }).addEventListener("click", () => {
+            void this.app.workspace.getLeaf(true).openFile(note);
+          });
+        }
         const actions = card.createDiv({ cls: "vam2-card-actions" });
         actions.createEl("button", { text: node.collapsed ? "Expand" : "Collapse" }).addEventListener("click", () => {
           if (window.confirm("Save collapse state to Map.md?")) void this.editLegacy({ type: "collapse", id: node.id, collapsed: !node.collapsed });
