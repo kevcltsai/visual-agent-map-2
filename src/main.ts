@@ -1,7 +1,8 @@
 import { Plugin, ItemView, WorkspaceLeaf, Notice, TFile } from "obsidian";
 import { createMap, applyCommand, type TopicMap } from "./domain/map";
-import { readLegacyMap, type LegacyDocument } from "./adapters/legacy-map";
-import { guardedLegacyWrite, type LegacyEdit } from "./adapters/legacy-edit";
+import { readLegacyMap, topicLabel, type LegacyDocument } from "./adapters/legacy-map";
+import { type LegacyEdit } from "./adapters/legacy-edit";
+import { applyLegacyEdit, canRedo, canUndo, createLegacyHistory, redoLegacy, undoLegacy, type LegacyHistory, type ReadText, type WriteText } from "./application/legacy-history";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -9,6 +10,7 @@ class MapView extends ItemView {
   private map: TopicMap = createMap("demo", "VAM 2.0");
   private legacy: LegacyDocument | null = null;
   private legacyPath: string | null = null;
+  private history: LegacyHistory | null = null;
   private saving = false;
 
   getViewType(): string { return VIEW_TYPE; }
@@ -21,6 +23,7 @@ class MapView extends ItemView {
       const legacy = readLegacyMap(content);
       this.legacy = legacy;
       this.legacyPath = file.path;
+      this.history = createLegacyHistory(content);
       this.render();
     } catch (error) {
       new Notice("Cannot open legacy map: " + String(error));
@@ -28,18 +31,18 @@ class MapView extends ItemView {
   }
 
   private async editLegacy(edit: LegacyEdit): Promise<void> {
-    if (!this.legacyPath || !this.legacy || this.saving) return;
-    this.saving = true;
+    await this.transition((history, read, write) => applyLegacyEdit(history, read, write, edit));
+  }
+
+  /** Runs one guarded history transition; never writes if the vault copy changed meanwhile. */
+  private async transition(step: (history: LegacyHistory, read: ReadText, write: WriteText) => Promise<LegacyHistory>): Promise<void> {
+    if (!this.legacyPath || !this.history || this.saving) return;
     const file = this.app.vault.getAbstractFileByPath(this.legacyPath);
     if (!(file instanceof TFile)) { new Notice("Map file no longer exists"); return; }
+    this.saving = true;
     try {
-      const next = await guardedLegacyWrite(
-        () => this.app.vault.read(file),
-        text => this.app.vault.modify(file, text),
-        this.legacy.original,
-        edit
-      );
-      this.legacy = readLegacyMap(next);
+      this.history = await step(this.history, () => this.app.vault.read(file), text => this.app.vault.modify(file, text));
+      this.legacy = readLegacyMap(this.history.present);
       this.render();
     } catch (error) {
       new Notice("Map not saved: " + String(error));
@@ -69,6 +72,13 @@ class MapView extends ItemView {
         const file = this.legacyPath ? this.app.vault.getAbstractFileByPath(this.legacyPath) : null;
         if (file instanceof TFile) void this.openLegacy(file);
       });
+      const historyRow = root.createDiv({ cls: "vam2-title-editor" });
+      const undoButton = historyRow.createEl("button", { text: "Undo" });
+      undoButton.disabled = !this.history || !canUndo(this.history);
+      undoButton.addEventListener("click", () => { void this.transition(undoLegacy); });
+      const redoButton = historyRow.createEl("button", { text: "Redo" });
+      redoButton.disabled = !this.history || !canRedo(this.history);
+      redoButton.addEventListener("click", () => { void this.transition(redoLegacy); });
       const titleRow = root.createDiv({ cls: "vam2-title-editor" });
       const titleInput = titleRow.createEl("input", { type: "text", value: this.legacy.map.title });
       titleRow.createEl("button", { text: "Rename map" }).addEventListener("click", () => {
@@ -122,7 +132,7 @@ class MapView extends ItemView {
         const card = canvas.createDiv({ cls: "vam2-topic-card" });
         card.style.left = (node.x - minX + 40) + "px";
         card.style.top = (node.y - minY + 40) + "px";
-        card.createEl("strong", { text: node.path.split("/").pop()?.replace(/\\.md$/i, "") || node.id });
+        card.createEl("strong", { text: topicLabel(node) });
         card.createEl("small", { text: node.id });
         const note = this.app.vault.getAbstractFileByPath(node.path);
         if (note instanceof TFile) {
@@ -135,7 +145,7 @@ class MapView extends ItemView {
         parentPicker.createEl("option", { text: "Root", value: "" });
         for (const candidate of nodes) {
           if (candidate.id !== node.id) {
-            parentPicker.createEl("option", { text: candidate.path.split("/").pop() || candidate.id, value: candidate.id });
+            parentPicker.createEl("option", { text: topicLabel(candidate), value: candidate.id });
           }
         }
         parentPicker.value = node.parentId ?? "";
@@ -158,7 +168,7 @@ class MapView extends ItemView {
         });
       }
       root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
-        this.legacy = null; this.legacyPath = null; this.render();
+        this.legacy = null; this.legacyPath = null; this.history = null; this.render();
       });
       return;
     }
