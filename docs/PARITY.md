@@ -5,7 +5,8 @@ Source baseline: VAM 1.x `main`, observed README/manifest/package version 0.37.2
 | Capability | VAM 1.x | VAM 2.0 |
 |---|---|---|
 | Obsidian desktop plugin entry point | yes | minimal shell (unverified in Obsidian) |
-| Topic map / editable Markdown | yes | partial: in-memory domain plus guarded move/collapse edits to legacy Map.md |
+| Topic map / editable Markdown | yes | partial: in-memory domain plus guarded move/collapse/reparent/add/remove/rename edits to legacy Map.md |
+| Undo / redo of map edits | yes (behavior details unverified against 1.x) | partial: session-scoped snapshot history (limit 50) for legacy Map.md; exact-byte restore incl. unknown fields; refuses if the file changed externally. Evidence: `tests/legacy-history.test.mjs`. Not persisted across reloads; no keyboard shortcuts; unverified in Obsidian |
 | Tree editing / canvas | yes | partial: read-only graph, confirmed move/collapse; no drag, node creation, or full editing |
 | AI topic expansion and research | yes | not implemented |
 | Build issue tree / Research all | yes | not implemented |
