@@ -69,6 +69,19 @@ class MapView extends ItemView {
         }
       });
       root.createEl("p", { text: this.legacy.map.nodes.length + " topics · select a card to move or collapse. Changes are saved only after confirmation." });
+      const addRow = root.createDiv({ cls: "vam2-title-editor" });
+      const notePicker = addRow.createEl("select");
+      notePicker.createEl("option", { text: "Choose an existing Markdown note", value: "" });
+      for (const note of this.app.vault.getMarkdownFiles()) {
+        if (note.path === this.legacyPath || this.legacy.map.nodes.some(node => node.path === note.path)) continue;
+        notePicker.createEl("option", { text: note.path, value: note.path });
+      }
+      addRow.createEl("button", { text: "Add note to map" }).addEventListener("click", () => {
+        if (!notePicker.value || !window.confirm("Add this existing note to Map.md?")) return;
+        const nodes = this.legacy?.map.nodes ?? [];
+        const x = nodes.length ? Math.max(...nodes.map(node => node.x)) + 300 : 0;
+        void this.editLegacy({ type: "add-node", id: crypto.randomUUID(), path: notePicker.value, parentId: null, x, y: 0 });
+      });
       const viewport = root.createDiv({ cls: "vam2-canvas-viewport" });
       const canvas = viewport.createDiv({ cls: "vam2-canvas" });
       const nodes = this.legacy.map.nodes;
@@ -110,6 +123,11 @@ class MapView extends ItemView {
           });
         }
         const actions = card.createDiv({ cls: "vam2-card-actions" });
+        actions.createEl("button", { text: "Remove" }).addEventListener("click", () => {
+          if (window.confirm("Remove this node and its descendants from the map? Notes will not be deleted.")) {
+            void this.editLegacy({ type: "remove-node", id: node.id });
+          }
+        });
         actions.createEl("button", { text: node.collapsed ? "Expand" : "Collapse" }).addEventListener("click", () => {
           if (window.confirm("Save collapse state to Map.md?")) void this.editLegacy({ type: "collapse", id: node.id, collapsed: !node.collapsed });
         });
