@@ -11,3 +11,18 @@
 
 .vam2-card-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .vam2-card-actions button { font-size: 11px; padding: 3px 6px; }
+
+/* Interactive canvas: transformed layer inside a clipped viewport */
+.vam2-canvas-toolbar { align-items: center; gap: 4px; }
+.vam2-zoom-label { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.vam2-canvas-viewport { position: relative; overflow: hidden; cursor: grab; touch-action: none; }
+.vam2-canvas-viewport.is-panning { cursor: grabbing; }
+.vam2-canvas-viewport:focus-visible, .vam2-topic-card:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.vam2-canvas-viewport > .vam2-canvas { position: absolute; left: 0; top: 0; width: 0; height: 0; min-width: 0; min-height: 0; transform-origin: 0 0; }
+.vam2-canvas > .vam2-connections { overflow: visible; width: 1px; height: 1px; }
+.vam2-topic-card { cursor: move; user-select: none; }
+.vam2-topic-card.is-dragging { opacity: 0.85; box-shadow: var(--shadow-l); z-index: 1; }
+.vam2-topic-card.is-selected { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--interactive-accent); }
+.vam2-search { margin: 8px 0; }
+.vam2-search-input { width: 100%; max-width: 420px; }
+.vam2-search-results { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px; }

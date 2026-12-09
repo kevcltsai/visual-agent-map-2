@@ -68,3 +68,22 @@ export async function guardedLegacyWrite(
   await write(next);
   return next;
 }
+
+/**
+ * Applies several edits as one all-or-nothing transformation. Each step is validated by
+ * `patchLegacyMap`; if any edit is invalid the whole batch throws and the caller writes nothing.
+ * An empty batch returns the original text unchanged.
+ */
+export function patchLegacyMapBatch(original: string, edits: readonly LegacyEdit[]): string {
+  readLegacyMap(original);
+  let next = original;
+  edits.forEach((edit, index) => {
+    try {
+      next = patchLegacyMap(next, edit);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Batch edit ${index + 1} of ${edits.length} failed: ${message}`);
+    }
+  });
+  return next;
+}

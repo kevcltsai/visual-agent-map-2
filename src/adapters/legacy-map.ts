@@ -8,6 +8,11 @@ export interface LegacyMap {
   [key: string]: unknown;
 }
 export interface LegacyDocument { readonly original: string; readonly map: LegacyMap; }
+/** Display label for a node: note basename without a trailing .md, falling back to the id. */
+export function topicLabel(node: Pick<LegacyNode, "id" | "path">): string {
+  const base = node.path.split("/").pop() ?? "";
+  return base.replace(/\.md$/i, "").trim() || node.id;
+}
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -40,4 +45,36 @@ export function readLegacyMap(markdown: string): LegacyDocument {
     }
   }
   return { original: markdown, map: data as unknown as LegacyMap };
+}
+
+/**
+ * Hidden-hypothesis / AIM hidden nodes (DATA-04, additive). A node is hidden when it carries
+ * `hidden: true` or `aimHidden: true`, or when any ancestor is hidden. Hidden nodes stay in the
+ * document untouched (their unknown fields are never rewritten); callers simply skip them when
+ * rendering. The flag names are provisional: no authentic VAM 1.x hidden-hypothesis sample has
+ * been audited yet, so this behavior remains unverified against 1.x.
+ */
+export function isHiddenFlag(node: LegacyNode): boolean {
+  return node.hidden === true || node.aimHidden === true;
+}
+
+export function hiddenNodeIds(map: LegacyMap): Set<string> {
+  const byId = new Map(map.nodes.map(n => [n.id, n] as const));
+  const hidden = new Set<string>();
+  for (const node of map.nodes) {
+    let cursor: LegacyNode | undefined = node;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      if (isHiddenFlag(cursor)) { hidden.add(node.id); break; }
+      cursor = cursor.parentId === null ? undefined : byId.get(cursor.parentId);
+    }
+  }
+  return hidden;
+}
+
+/** Nodes that should be rendered: every node that is not hidden (document order preserved). */
+export function visibleNodes(map: LegacyMap): LegacyNode[] {
+  const hidden = hiddenNodeIds(map);
+  return map.nodes.filter(n => !hidden.has(n.id));
 }
