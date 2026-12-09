@@ -154,26 +154,50 @@ export function parseResearch(text: string, providerSources: readonly SourceRef[
 }
 
 /** Researches every topic (or a subset) with bounded concurrency; per-topic failures don't abort the run. */
-export async function researchAll(map: TopicMap, provider: AgentProvider, opts: { topicIds?: readonly TopicId[]; concurrency?: number; language?: string; signal?: AbortSignal; retry?: RetryOptions; onProgress?: (done: number, total: number) => void } = {}): Promise<ResearchAllResult> {
+export const CALL_LIMIT_ERROR = "Provider call limit reached";
+
+export interface ResearchAllOptions {
+  topicIds?: readonly TopicId[]; concurrency?: number; language?: string; signal?: AbortSignal; retry?: RetryOptions;
+  onProgress?: (done: number, total: number) => void;
+  /** Hard cap on provider calls (including retries). Topics not reached are left unresearched and `limited` is set. */
+  maxCalls?: number;
+  /** Awaited after each successful topic, before the worker continues (e.g. to create a note incrementally). */
+  onNote?: (note: ResearchNote) => void | Promise<void>;
+}
+
+export async function researchAll(map: TopicMap, provider: AgentProvider, opts: ResearchAllOptions = {}): Promise<ResearchAllResult & { limited?: boolean }> {
   const ids = opts.topicIds ? [...new Set(opts.topicIds)] : map.topics.map(t => t.id);
   for (const id of ids) if (!map.topics.some(t => t.id === id)) throw new Error(`Missing topic: ${id}`);
   const notes = new Map<TopicId, ResearchNote>();
   const failures: ResearchFailure[] = [];
-  let cursor = 0, done = 0;
+  let cursor = 0, done = 0, calls = 0, limited = false;
+  const max = opts.maxCalls === undefined ? Infinity : Math.max(0, Math.floor(opts.maxCalls));
+  const limitedProvider: AgentProvider = max === Infinity ? provider : {
+    id: provider.id,
+    complete: request => {
+      if (calls >= max) { limited = true; return Promise.reject(new Error(CALL_LIMIT_ERROR)); }
+      calls++;
+      return provider.complete(request);
+    },
+  } as AgentProvider;
   const worker = async () => {
     while (cursor < ids.length && !opts.signal?.aborted) {
+      if (calls >= max) { if (cursor < ids.length) limited = true; break; }
       const id = ids[cursor++];
       try {
         const { system, prompt } = buildResearchPrompt(map, id, opts.language);
-        const r = await completeWithRetry(provider, { system, prompt, signal: opts.signal }, opts.retry);
-        notes.set(id, { topicId: id, ...parseResearch(r.text, r.sources) });
+        const r = await completeWithRetry(limitedProvider, { system, prompt, signal: opts.signal }, opts.retry);
+        const note: ResearchNote = { topicId: id, ...parseResearch(r.text, r.sources) };
+        notes.set(id, note);
+        if (opts.onNote && !opts.signal?.aborted) await opts.onNote(note);
       } catch (e) {
-        if (!opts.signal?.aborted) failures.push({ topicId: id, error: e instanceof Error ? e.message : String(e) });
+        if (e instanceof Error && e.message === CALL_LIMIT_ERROR) { limited = true; }
+        else if (!opts.signal?.aborted) failures.push({ topicId: id, error: e instanceof Error ? e.message : String(e) });
       }
       opts.onProgress?.(++done, ids.length);
     }
   };
   const n = Math.min(Math.max(1, Math.floor(opts.concurrency ?? 3)), Math.max(1, ids.length));
   await Promise.all(Array.from({ length: n }, worker));
-  return { notes: ids.flatMap(id => notes.get(id) ?? []), failures, cancelled: !!opts.signal?.aborted };
+  return { notes: ids.flatMap(id => notes.get(id) ?? []), failures, cancelled: !!opts.signal?.aborted, ...(limited ? { limited } : {}) };
 }
