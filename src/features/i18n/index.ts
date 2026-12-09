@@ -40,7 +40,29 @@ const en = {
   "error.nothingToUndo": "Nothing to undo",
   "error.nothingToRedo": "Nothing to redo",
   "command.open": "Open experimental map",
-  "ribbon.open": "Open VAM 2.0"
+  "ribbon.open": "Open VAM 2.0",
+  "command.checkProvider": "Check AI provider",
+  "notice.providerOk": "Provider OK: {detail}",
+  "notice.providerUnavailable": "Provider unavailable: {detail}",
+  "command.createMap": "Create new map",
+  "command.undo": "Undo map edit",
+  "command.redo": "Redo map edit",
+  "command.fit": "Fit map",
+  "command.createTopicNote": "Create topic note",
+  "command.restoreBackup": "Restore map from backup…",
+  "command.backupReport": "Show map backup report",
+  "map.untitled": "Untitled map",
+  "notice.openMapFirst": "Open a map first to create a topic note",
+  "notice.backupSaved": "Backup saved: {path}",
+  "notice.renameRepaired": "Updated links in {count} map(s) after rename",
+  "notice.renameConflicts": "Could not update map(s) after rename (not retried): {maps}",
+  "notice.renameFailed": "Map rename repair failed: {error}",
+  "notice.mapCreated": "Created map {path}",
+  "notice.mapCreateFailed": "Could not create map: {error}",
+  "notice.backupReport": "{count} backup(s) of {map}, {bytes} bytes; oldest {oldest}, newest {newest}",
+  "notice.backupReportNone": "No backups found for {map}",
+  "notice.backupUnverifiable": "{count} backup(s) could not be verified and are never suggested for cleanup",
+  "notice.backupPrunable": "{count} older backup(s) could be removed manually; VAM never deletes backups"
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -77,7 +99,29 @@ const zhTW: Catalog = {
   "error.nothingToUndo": "沒有可復原的操作",
   "error.nothingToRedo": "沒有可重做的操作",
   "command.open": "開啟實驗性心智圖",
-  "ribbon.open": "開啟 VAM 2.0"
+  "ribbon.open": "開啟 VAM 2.0",
+  "command.checkProvider": "檢查 AI 提供者",
+  "notice.providerOk": "提供者正常：{detail}",
+  "notice.providerUnavailable": "提供者無法使用：{detail}",
+  "command.createMap": "建立新心智圖",
+  "command.undo": "復原心智圖編輯",
+  "command.redo": "重做心智圖編輯",
+  "command.fit": "縮放至整張心智圖",
+  "command.createTopicNote": "建立主題筆記",
+  "command.restoreBackup": "從備份還原心智圖…",
+  "command.backupReport": "顯示心智圖備份報告",
+  "map.untitled": "未命名心智圖",
+  "notice.openMapFirst": "請先開啟心智圖再建立主題筆記",
+  "notice.backupSaved": "已儲存備份：{path}",
+  "notice.renameRepaired": "重新命名後已更新 {count} 個心智圖中的連結",
+  "notice.renameConflicts": "重新命名後無法更新心智圖（未重試）：{maps}",
+  "notice.renameFailed": "心智圖重新命名修復失敗：{error}",
+  "notice.mapCreated": "已建立心智圖 {path}",
+  "notice.mapCreateFailed": "無法建立心智圖：{error}",
+  "notice.backupReport": "{map} 有 {count} 個備份，共 {bytes} 位元組；最舊 {oldest}，最新 {newest}",
+  "notice.backupReportNone": "找不到 {map} 的備份",
+  "notice.backupUnverifiable": "{count} 個備份無法驗證，永遠不會被建議清理",
+  "notice.backupPrunable": "{count} 個較舊的備份可手動移除；VAM 永遠不會刪除備份"
 };
 
 const zhCN: Catalog = {
@@ -111,8 +155,58 @@ const zhCN: Catalog = {
   "error.nothingToUndo": "没有可撤销的操作",
   "error.nothingToRedo": "没有可重做的操作",
   "command.open": "打开实验性思维导图",
-  "ribbon.open": "打开 VAM 2.0"
+  "ribbon.open": "打开 VAM 2.0",
+  "command.checkProvider": "检查 AI 提供者",
+  "notice.providerOk": "提供者正常：{detail}",
+  "notice.providerUnavailable": "提供者不可用：{detail}",
+  "command.createMap": "创建新思维导图",
+  "command.undo": "撤销思维导图编辑",
+  "command.redo": "重做思维导图编辑",
+  "command.fit": "缩放至整张思维导图",
+  "command.createTopicNote": "创建主题笔记",
+  "command.restoreBackup": "从备份还原思维导图…",
+  "command.backupReport": "显示思维导图备份报告",
+  "map.untitled": "未命名思维导图",
+  "notice.openMapFirst": "请先打开思维导图再创建主题笔记",
+  "notice.backupSaved": "已保存备份：{path}",
+  "notice.renameRepaired": "重命名后已更新 {count} 个思维导图中的链接",
+  "notice.renameConflicts": "重命名后无法更新思维导图（未重试）：{maps}",
+  "notice.renameFailed": "思维导图重命名修复失败：{error}",
+  "notice.mapCreated": "已创建思维导图 {path}",
+  "notice.mapCreateFailed": "无法创建思维导图：{error}",
+  "notice.backupReport": "{map} 有 {count} 个备份，共 {bytes} 字节；最旧 {oldest}，最新 {newest}",
+  "notice.backupReportNone": "找不到 {map} 的备份",
+  "notice.backupUnverifiable": "{count} 个备份无法验证，永远不会被建议清理",
+  "notice.backupPrunable": "{count} 个较旧的备份可手动删除；VAM 永远不会删除备份"
 };
+
+/** Keys for every user-visible string in the plugin shell (commands, ribbon, notices). UX-01. */
+export const VIEW_STRING_KEYS: readonly MessageKey[] = [
+  "command.checkProvider",
+  "notice.providerOk",
+  "notice.providerUnavailable",
+  "command.createMap",
+  "command.undo",
+  "command.redo",
+  "command.fit",
+  "command.createTopicNote",
+  "command.restoreBackup",
+  "command.backupReport",
+  "map.untitled",
+  "notice.openMapFirst",
+  "notice.backupSaved",
+  "notice.renameRepaired",
+  "notice.renameConflicts",
+  "notice.renameFailed",
+  "notice.mapCreated",
+  "notice.mapCreateFailed",
+  "notice.backupReport",
+  "notice.backupReportNone",
+  "notice.backupUnverifiable",
+  "notice.backupPrunable",
+  "command.open",
+  "ribbon.open"
+];
 
 export type Locale = "en" | "zh-TW" | "zh-CN";
 export const SUPPORTED_LOCALES: readonly Locale[] = ["en", "zh-TW", "zh-CN"];
