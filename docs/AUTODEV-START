@@ -1,2 +1,2 @@
-Authorized budget campaign 2026-12-09 — initial wave request 001.
-User authorized US$100 cumulative future Claude API budget, max US$5 reserved per wave. Aim at 100% audited VAM 1.x feature parity. Continue from autodev/integration, PR #3. Reserve budget before calling paid agents.
+Authorized budget campaign 2026-12-09 — wave 002, event-driven bootstrap.
+Prior wave 001 completed successfully: 103 tests, typecheck and build pass. Continue from autodev/integration and PR #3 under the existing US$100 cumulative / US$5 per wave reservation envelope. Prioritize real provider and usable UI wiring; maintain all 100% acceptance requirements. On successful integration, the event-driven controller dispatches the next wave when all continuation gates pass.
