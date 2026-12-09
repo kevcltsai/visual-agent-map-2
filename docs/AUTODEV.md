@@ -25,3 +25,11 @@ Make VAM 2.0 a production-grade, maintainable Obsidian plugin that can replace V
 
 ## Definition of done
 At least 90% of baseline VAM 1.x user workflows have explicit acceptance tests and passing implementations; core vault write/restore and legacy migration tests pass; no known critical data-loss defects; Obsidian integration has been manually validated; build and CI pass. Otherwise keep the status **incomplete**.
+
+## Launch instructions
+1. In repository **Settings → Secrets and variables → Actions**, add the secret `ANTHROPIC_API_KEY` (a Claude API key with a spending limit).
+2. In **Actions → Autonomous VAM 2 development → Run workflow**, select the desired round count and per-round model budget.
+3. Review the resulting `autodev/run-<run id>` branch and pull request. Do not merge unless tests and manual Obsidian checks pass.
+4. For additional iterations, dispatch another run. Each dispatch is bounded; GitHub Actions is not an unlimited perpetual agent.
+
+**Security:** A coding agent with shell access runs in the same environment as the API credential and GitHub token. Use a dedicated, low-limit API key and review repository trust before running. This workflow is opt-in, not automatically scheduled. The displayed budget limits model invocation, not GitHub runner billing or other services. A GitHub repository policy may prevent workflow-created PRs; in that case the branch is pushed for manual PR creation.
