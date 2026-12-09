@@ -20,6 +20,8 @@ Current iteration: $round of $ROUNDS. Work on this checked-out branch. Do not as
   tail -n 100 "/tmp/vam2-round-$round.log"
   echo "Agent exit code: $agent_status"
   if [ -n "$(git status --porcelain)" ]; then
+    git restore -- .github/workflows scripts/autodev.sh docs/AUTODEV.md 2>/dev/null || true
+    git clean -fd -- .github/workflows 2>/dev/null || true
     git add -A
     git commit -m "autodev: iteration $round" || true
   fi
