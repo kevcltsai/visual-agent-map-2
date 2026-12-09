@@ -25,7 +25,10 @@ validate_scope() {
 }
 for ((round=1; round<=ROUNDS; round++)); do
   echo "::group::$LANE round $round/$ROUNDS"
-  prompt="$(cat docs/AUTODEV.md)
+  prompt="$(git show "$GITHUB_SHA:docs/AUTODEV.md")
+
+Shared technical specification (read-only):
+$(cat "$RUNNER_TEMP/spec/TECH-SPEC.md")
 
 Parallel lane: $LANE. Objective: $goal
 Allowed paths (exclusive): $scope. All other files are read-only. Do not edit package files, CI, shared parity ledger, or another lane's tests. Do not commit or push. Use the existing TypeScript toolchain. Inspect current behavior and tests; implement the highest-value complete slice, not just placeholders. If previous verification failed repair it first. Include regression tests. The integrator owns shared UI wiring, dependencies, and parity evidence. Round $round of $ROUNDS. Do not ask questions."
