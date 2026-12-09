@@ -19,7 +19,9 @@ export function readLegacyMap(markdown: string): LegacyDocument {
   const data: unknown = JSON.parse(blocks[0][1]);
   if (!record(data) || data.version !== 1 || !nonempty(data.id) || !nonempty(data.title) || !Array.isArray(data.nodes)) throw new Error("Unsupported map document");
   const viewport = data.viewport;
-  if (!record(viewport) || !finite(viewport.x) || !finite(viewport.y) || !finite(viewport.zoom) || viewport.zoom <= 0) throw new Error("Invalid viewport");
+  // Upstream sample maps may omit viewport; legacy VAM defaults to x=40, y=40, zoom=1.
+  if (viewport === undefined) data.viewport = { x: 40, y: 40, zoom: 1 };
+  else if (!record(viewport) || !finite(viewport.x) || !finite(viewport.y) || !finite(viewport.zoom) || viewport.zoom <= 0) throw new Error("Invalid viewport");
   const parents = new Map<string, string | null>();
   for (const node of data.nodes) {
     if (!record(node) || !nonempty(node.id) || !nonempty(node.path) || !(node.parentId === null || nonempty(node.parentId)) || !finite(node.x) || !finite(node.y) || typeof node.collapsed !== "boolean") throw new Error("Invalid node");
