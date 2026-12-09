@@ -65,6 +65,10 @@ class MapView extends ItemView {
 
     if (this.legacy) {
       root.createEl("h3", { text: this.legacy.map.title });
+      root.createEl("button", { text: "Reload from vault" }).addEventListener("click", () => {
+        const file = this.legacyPath ? this.app.vault.getAbstractFileByPath(this.legacyPath) : null;
+        if (file instanceof TFile) void this.openLegacy(file);
+      });
       const titleRow = root.createDiv({ cls: "vam2-title-editor" });
       const titleInput = titleRow.createEl("input", { type: "text", value: this.legacy.map.title });
       titleRow.createEl("button", { text: "Rename map" }).addEventListener("click", () => {
