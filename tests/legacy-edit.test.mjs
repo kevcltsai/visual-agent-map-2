@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildSync } from "esbuild";
+import vm from "node:vm";
+const bundled = buildSync({ entryPoints: ["src/adapters/legacy-edit.ts"], bundle: true, platform: "node", format: "cjs", write: false }).outputFiles[0].text;
+const module = { exports: {} };
+vm.runInNewContext(bundled, { module, exports: module.exports });
+const { patchLegacyMap, guardedLegacyWrite } = module.exports;
+const fixture = readFileSync(new URL("./fixtures/sharing.md", import.meta.url), "utf8");
+test("moving a topic preserves markdown and extensions", () => {
+  const result = patchLegacyMap(fixture, { type: "move", id: "rich", x: 888, y: 222 });
+  assert.ok(result.startsWith("---\nvisual-agent-map: true"));
+  assert.match(result, /"x": 888/);
+  assert.match(result, /"y": 222/);
+  assert.equal(fixture.includes('"x": 888'), false);
+});
+test("invalid edits do not produce a document", () => {
+  assert.throws(() => patchLegacyMap(fixture, { type: "reparent", id: "root", parentId: "rich" }), /Parent cycle/);
+  assert.throws(() => patchLegacyMap(fixture, { type: "move", id: "root", x: Infinity, y: 0 }), /Invalid coordinates/);
+});
+test("guarded writes refuse concurrent changes", async () => {
+  let writes = 0;
+  await assert.rejects(guardedLegacyWrite(async () => fixture + "changed", async () => { writes++; }, fixture, { type: "collapse", id: "rich", collapsed: true }), /changed/);
+  assert.equal(writes, 0);
+});
+test("guarded writes commit a valid edit", async () => {
+  let saved = fixture;
+  await guardedLegacyWrite(async () => saved, async next => { saved = next; }, fixture, { type: "collapse", id: "rich", collapsed: true });
+  assert.match(saved, /"collapsed": true/);
+});
