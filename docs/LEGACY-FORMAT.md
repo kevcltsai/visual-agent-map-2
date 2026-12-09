@@ -14,3 +14,7 @@ Reference fixtures copied from VAM 1.x main under AGPL-3.0-only:
 Source: https://github.com/kevcltsai/visual-agent-map
 
 Remaining: inspect production parser and all legacy variants; resolve note paths safely; read notes; expose read-only map in Obsidian; preserve unknown metadata on edits; implement conflict-aware writes and rollback. No production migration is authorized by this slice.
+
+## Undo / redo (`src/adapters/legacy-history.ts`)
+
+Each opened map keeps an in-memory list of full-document snapshots. A guarded edit records the new snapshot and clears redo. Undo/redo write a stored snapshot back only if the vault file still equals the current snapshot; otherwise nothing is written and the user must reload. Restoring whole snapshots means front matter, prose and unknown JSON fields come back exactly. The history resets on reload or close and holds at most 50 entries. Undo only changes Map.md: removing a node never deleted a note, so undoing it does not need to restore one.
