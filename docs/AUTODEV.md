@@ -28,8 +28,11 @@ At least 90% of baseline VAM 1.x user workflows have explicit acceptance tests a
 
 ## Launch instructions
 1. In repository **Settings → Secrets and variables → Actions**, add the secret `ANTHROPIC_API_KEY` (a Claude API key with a spending limit).
-2. In **Actions → Autonomous VAM 2 development → Run workflow**, select the desired round count and per-round model budget.
+2. In **Actions → Autonomous VAM 2 development → Run workflow**, choose a **base_ref**, round count and per-round model budget. For the first run use `main`; to continue previous unmerged work use the previous `autodev/run-<id>` branch as `base_ref`.
 3. Review the resulting `autodev/run-<run id>` branch and pull request. Do not merge unless tests and manual Obsidian checks pass.
 4. For additional iterations, dispatch another run. Each dispatch is bounded; GitHub Actions is not an unlimited perpetual agent.
 
 **Security:** A coding agent with shell access runs in the same environment as the API credential and GitHub token. Use a dedicated, low-limit API key and review repository trust before running. This workflow is opt-in, not automatically scheduled. The displayed budget limits model invocation, not GitHub runner billing or other services. A GitHub repository policy may prevent workflow-created PRs; in that case the branch is pushed for manual PR creation.
+
+## Existing parallel runs
+Runs `48259781264` and `48259867777` both started from the same main commit and contain overlapping undo/redo implementations. Treat PR #1 and PR #2 as competing alternatives, **not** additive changes. Select one, review and merge it; close or reconcile the other. For future continuation, explicitly set `base_ref` to the branch containing the accepted changes.
