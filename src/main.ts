@@ -13,6 +13,9 @@ import { mapKeyAction, planNewTopicNote } from "./features/canvas/map-actions";
 import { planNewMap } from "./features/canvas/new-map";
 import { retargetMapForRename } from "./features/canvas/rename-follow";
 import { createViewController, type ViewController } from "./features/canvas/view-controller";
+import { ensureCanvasCatalog, setLocale, t } from "./features/canvas/i18n";
+import { searchNodes } from "./features/canvas/map-search";
+import type { AgentProvider } from "./features/agents/provider";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -32,11 +35,13 @@ class MapView extends ItemView {
   private view: Viewport = sanitizeViewport(undefined);
 
   getViewType(): string { return VIEW_TYPE; }
-  getDisplayText(): string { return "VAM 2.0"; }
+  getDisplayText(): string { ensureCanvasCatalog(); return t("canvas.view.title"); }
   async onOpen(): Promise<void> {
+    ensureCanvasCatalog();
+    setLocale(window.localStorage.getItem("language"));
     this.registerEvent(this.app.vault.on("modify", file => { void this.onExternalModify(file); }));
     this.registerEvent(this.app.vault.on("delete", file => {
-      if (file.path === this.legacyPath) { new Notice("Map file was deleted; preview closed"); this.closeLegacy(); }
+      if (file.path === this.legacyPath) { new Notice(t("canvas.notice.deleted")); this.closeLegacy(); }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       if (oldPath === this.legacyPath) { this.legacyPath = file.path; this.controller.onRename(file.path); }
@@ -51,7 +56,7 @@ class MapView extends ItemView {
     if (present === undefined) return;
     let next: string | null;
     try { next = retargetMapForRename(present, oldPath, newPath); }
-    catch (error) { new Notice("Map not updated for rename: " + String(error)); return; }
+    catch (error) { new Notice(t("canvas.notice.renameFailed", { error: String(error) })); return; }
     if (next === null || this.controller.session?.history.present !== present) return;
     await this.controller.replaceText(next);
   }
@@ -78,10 +83,69 @@ class MapView extends ItemView {
     return true;
   }
 
+  private providerSource: () => AgentProvider | null = () => null;
+  /** Injected by the plugin: current provider (null when disabled / no consent). Used by expand and book flows. */
+  setProviderSource(get: () => AgentProvider | null): void { this.providerSource = get; }
+  /** Current provider, or null. Never spawns anything by itself. */
+  provider(): AgentProvider | null { return this.providerSource(); }
+
+  private searchOpen = false;
+  private searchQuery = "";
+  /** MAP-06: shows the in-map search box (palette command). Read-only; never writes Map.md. */
+  openSearch(): void {
+    ensureCanvasCatalog();
+    if (!this.legacy) { new Notice(t("canvas.search.noMap")); return; }
+    this.searchOpen = true;
+    this.render();
+    this.contentEl.querySelector<HTMLInputElement>(".vam2-search-input")?.focus();
+  }
+
+  /** Centres the viewport on a visible node and focuses its card. View-only: no write, collapsed nodes are not expanded. */
+  focusNode(id: string): boolean {
+    if (!this.legacy) return false;
+    const node = visibleNodes(this.legacy.map.nodes).find(n => n.id === id);
+    if (!node) return false;
+    const el = this.contentEl.querySelector<HTMLElement>(".vam2-canvas-viewport");
+    const w = el?.clientWidth || this.contentEl.clientWidth, h = el?.clientHeight || this.contentEl.clientHeight;
+    this.view = sanitizeViewport({ x: w / 2 - (node.x + 120) * this.view.zoom, y: h / 2 - (node.y + 30) * this.view.zoom, zoom: this.view.zoom });
+    this.render();
+    const card = Array.from(this.contentEl.querySelectorAll<HTMLElement>(".vam2-topic-card")).find(c => c.dataset.nodeId === id);
+    card?.focus();
+    return true;
+  }
+
+  private renderSearch(root: HTMLElement): void {
+    if (!this.searchOpen || !this.legacy) return;
+    const box = root.createDiv({ cls: "vam2-search" });
+    const input = box.createEl("input", { type: "search", cls: "vam2-search-input", value: this.searchQuery,
+      attr: { placeholder: t("canvas.search.placeholder"), "aria-label": t("canvas.search.label") } });
+    const status = box.createDiv({ cls: "vam2-muted", attr: { "aria-live": "polite" } });
+    const list = box.createEl("ul", { cls: "vam2-search-results" });
+    const update = () => {
+      this.searchQuery = input.value;
+      list.empty();
+      const hits = this.legacy ? searchNodes(this.legacy, input.value) : [];
+      status.textContent = input.value.trim() ? (hits.length ? t("canvas.search.results", { count: hits.length }) : t("canvas.search.none")) : "";
+      for (const hit of hits) {
+        list.createEl("li").createEl("button", { text: hit.label, attr: { "data-node-id": hit.id } })
+          .addEventListener("click", () => { this.focusNode(hit.id); });
+      }
+    };
+    input.addEventListener("input", update);
+    input.addEventListener("keydown", event => {
+      if (event.key === "Escape") { event.preventDefault(); this.searchOpen = false; this.render(); }
+      else if (event.key === "Enter") {
+        const first = this.legacy ? searchNodes(this.legacy, input.value, 1)[0] : undefined;
+        if (first) { event.preventDefault(); this.focusNode(first.id); }
+      }
+    });
+    update();
+  }
+
   private vault() { return this.app.vault; }
   private mapFile(): TFile {
     const file = this.legacyPath ? this.app.vault.getAbstractFileByPath(this.legacyPath) : null;
-    if (!(file instanceof TFile)) throw new Error("Map file no longer exists");
+    if (!(file instanceof TFile)) throw new Error(t("canvas.error.fileMissing"));
     return file;
   }
   /** DATA-02/03: create-only, read-back-verified backups in the vault. */
@@ -91,12 +155,13 @@ class MapView extends ItemView {
   /** Adopts a new snapshot from the controller (write, undo/redo, external reload). */
   private adopt(text: string): void {
     try { this.legacy = readLegacyMap(text); }
-    catch (error) { new Notice("Map.md is not valid: " + String(error)); }
+    catch (error) { new Notice(t("canvas.notice.invalid", { error: String(error) })); }
     this.render();
   }
 
   private closeLegacy(): void {
     this.controller.close();
+    this.searchOpen = false; this.searchQuery = "";
     this.legacy = null; this.legacyPath = null; this.view = sanitizeViewport(undefined); this.render();
   }
 
@@ -108,9 +173,9 @@ class MapView extends ItemView {
       const base = this.legacyPath.replace(/\.md$/i, "");
       const target = freeExportPath(base, path => this.app.vault.getAbstractFileByPath(path) !== null);
       await this.app.vault.create(target, html);
-      new Notice("Exported " + target);
+      new Notice(t("canvas.export.done", { path: target }));
     } catch (error) {
-      new Notice("HTML export failed: " + String(error));
+      new Notice(t("canvas.export.htmlFailed", { error: String(error) }));
     }
   }
 
@@ -123,9 +188,9 @@ class MapView extends ItemView {
       const base = this.legacyPath.replace(/\.md$/i, "") + " ebook";
       const target = freeExportPath(base, path => this.app.vault.getAbstractFileByPath(path) !== null);
       await this.app.vault.create(target, html);
-      new Notice("Exported " + target);
+      new Notice(t("canvas.export.done", { path: target }));
     } catch (error) {
-      new Notice("Ebook export failed: " + String(error));
+      new Notice(t("canvas.export.ebookFailed", { error: String(error) }));
     }
   }
 
@@ -147,7 +212,7 @@ class MapView extends ItemView {
       this.controller.open(file.path, content);
       this.render();
     } catch (error) {
-      new Notice("Cannot open legacy map: " + String(error));
+      new Notice(t("canvas.notice.openFailed", { error: String(error) }));
     }
   }
 
@@ -162,8 +227,8 @@ class MapView extends ItemView {
     try {
       plan = planNewTopicNote(this.legacy, parentId, title, path => this.app.vault.getAbstractFileByPath(path) !== null, () => crypto.randomUUID(), this.legacyPath?.includes("/") ? this.legacyPath.replace(/\/[^/]*$/, "") : "");
       await this.app.vault.create(plan.path, plan.content);
-    } catch (error) { new Notice("Topic not created: " + String(error)); return; }
-    if (!await this.editLegacy(plan.edit)) new Notice("Note " + plan.path + " was created but could not be linked to the map; it was kept.");
+    } catch (error) { new Notice(t("canvas.notice.topicFailed", { error: String(error) })); return; }
+    if (!await this.editLegacy(plan.edit)) new Notice(t("canvas.notice.topicUnlinked", { path: plan.path }));
   }
 
   /** Restores the newest verified backup of this map as one undoable step; refused if the disk moved on. */
@@ -172,8 +237,8 @@ class MapView extends ItemView {
     // Strict name match, newest first (collision suffixes ordered correctly); lookalikes ignored.
     const latestPath = listBackups(this.legacyPath, this.app.vault.getMarkdownFiles().map(f => f.path))[0];
     const latest = latestPath ? this.app.vault.getAbstractFileByPath(latestPath) : null;
-    if (!(latest instanceof TFile)) { new Notice("No backup found for this map"); return; }
-    if (!window.confirm("Replace Map.md with backup " + latest.path + "? This can be undone.")) return;
+    if (!(latest instanceof TFile)) { new Notice(t("canvas.backup.none")); return; }
+    if (!window.confirm(t("canvas.backup.confirm", { path: latest.path }))) return;
     const backupText = await this.app.vault.read(latest);
     await this.controller.restore(backupText);
   }
@@ -181,17 +246,17 @@ class MapView extends ItemView {
   /** Interactive pan/zoom canvas. Drag or arrow-key moves persist via the guarded history (undoable). */
   private renderCanvas(root: HTMLElement, nodes: readonly LegacyNode[]): void {
     const toolbar = root.createDiv({ cls: "vam2-title-editor vam2-canvas-toolbar" });
-    const viewportEl = root.createDiv({ cls: "vam2-canvas-viewport", attr: { tabindex: "0", "aria-label": "Map canvas. Drag background to pan, Ctrl+wheel to zoom." } });
+    const viewportEl = root.createDiv({ cls: "vam2-canvas-viewport", attr: { tabindex: "0", "aria-label": t("canvas.canvas.label") } });
     const layer = viewportEl.createDiv({ cls: "vam2-canvas" });
     const applyView = () => {
       layer.style.transform = `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.zoom})`;
       zoomLabel.textContent = Math.round(this.view.zoom * 100) + "%";
     };
     const center = () => ({ x: viewportEl.clientWidth / 2, y: viewportEl.clientHeight / 2 });
-    toolbar.createEl("button", { text: "−", attr: { "aria-label": "Zoom out" } }).addEventListener("click", () => { this.view = zoomAt(this.view, center(), 1 / 1.2); applyView(); });
+    toolbar.createEl("button", { text: "−", attr: { "aria-label": t("canvas.zoom.out") } }).addEventListener("click", () => { this.view = zoomAt(this.view, center(), 1 / 1.2); applyView(); });
     const zoomLabel = toolbar.createSpan({ cls: "vam2-zoom-label" });
-    toolbar.createEl("button", { text: "+", attr: { "aria-label": "Zoom in" } }).addEventListener("click", () => { this.view = zoomAt(this.view, center(), 1.2); applyView(); });
-    toolbar.createEl("button", { text: "Fit" }).addEventListener("click", () => {
+    toolbar.createEl("button", { text: "+", attr: { "aria-label": t("canvas.zoom.in") } }).addEventListener("click", () => { this.view = zoomAt(this.view, center(), 1.2); applyView(); });
+    toolbar.createEl("button", { text: t("canvas.zoom.fit") }).addEventListener("click", () => {
       this.view = fitToNodes(visibleNodes(nodes), viewportEl.clientWidth, viewportEl.clientHeight); applyView();
     });
 
@@ -215,19 +280,19 @@ class MapView extends ItemView {
     drawEdges();
 
     for (const node of shown) {
-      const card = layer.createDiv({ cls: "vam2-topic-card", attr: { tabindex: "0", role: "group", "aria-label": topicLabel(node) + ". Arrow keys move." } });
+      const card = layer.createDiv({ cls: "vam2-topic-card", attr: { tabindex: "0", role: "group", "aria-label": t("canvas.node.cardLabel", { label: topicLabel(node) }), "data-node-id": node.id } });
       card.style.left = node.x + "px";
       card.style.top = node.y + "px";
       card.createEl("strong", { text: topicLabel(node) });
       const hiddenCount = node.collapsed ? descendantCount(nodes, node.id) : 0;
-      card.createEl("small", { text: hiddenCount ? `${node.id} · ${hiddenCount} hidden` : node.id });
+      card.createEl("small", { text: hiddenCount ? t("canvas.node.hidden", { id: node.id, count: hiddenCount }) : node.id });
       this.renderCardActions(card, node, nodes);
       card.addEventListener("keydown", event => {
         if (event.target !== card) return;
         const action = mapKeyAction({ key: event.key, mod: event.ctrlKey || event.metaKey, shift: event.shiftKey, editingText: false });
         if (action === "remove") {
           event.preventDefault();
-          if (window.confirm("Remove this node and its descendants from the map? Notes will not be deleted.")) void this.editLegacy({ type: "remove-node", id: node.id });
+          if (window.confirm(t("canvas.node.removeConfirm"))) void this.editLegacy({ type: "remove-node", id: node.id });
           return;
         }
         if (action === "open") {
@@ -307,27 +372,27 @@ class MapView extends ItemView {
     const note = this.app.vault.getAbstractFileByPath(node.path);
     const actions = card.createDiv({ cls: "vam2-card-actions" });
     if (note instanceof TFile) {
-      actions.createEl("button", { text: "Open note" }).addEventListener("click", () => {
+      actions.createEl("button", { text: t("canvas.note.open") }).addEventListener("click", () => {
         void this.app.workspace.getLeaf(true).openFile(note);
       });
     }
-    const parentPicker = actions.createEl("select", { attr: { "aria-label": "Parent topic" } });
-    parentPicker.createEl("option", { text: "Root", value: "" });
+    const parentPicker = actions.createEl("select", { attr: { "aria-label": t("canvas.node.parent") } });
+    parentPicker.createEl("option", { text: t("canvas.node.root"), value: "" });
     for (const candidate of nodes) {
       if (candidate.id !== node.id) parentPicker.createEl("option", { text: topicLabel(candidate), value: candidate.id });
     }
     parentPicker.value = node.parentId ?? "";
-    actions.createEl("button", { text: "Set parent" }).addEventListener("click", () => {
+    actions.createEl("button", { text: t("canvas.node.setParent") }).addEventListener("click", () => {
       const parentId = parentPicker.value || null;
-      if (parentId !== node.parentId && window.confirm("Save new parent relationship?")) {
+      if (parentId !== node.parentId && window.confirm(t("canvas.node.setParentConfirm"))) {
         void this.editLegacy({ type: "reparent", id: node.id, parentId });
       }
     });
-    actions.createEl("button", { text: node.collapsed ? "Expand" : "Collapse" }).addEventListener("click", () => {
+    actions.createEl("button", { text: node.collapsed ? t("canvas.node.expand") : t("canvas.node.collapse") }).addEventListener("click", () => {
       void this.editLegacy({ type: "collapse", id: node.id, collapsed: !node.collapsed });
     });
-    actions.createEl("button", { text: "Remove" }).addEventListener("click", () => {
-      if (window.confirm("Remove this node and its descendants from the map? Notes will not be deleted.")) {
+    actions.createEl("button", { text: t("canvas.node.remove") }).addEventListener("click", () => {
+      if (window.confirm(t("canvas.node.removeConfirm"))) {
         void this.editLegacy({ type: "remove-node", id: node.id });
       }
     });
@@ -343,11 +408,11 @@ class MapView extends ItemView {
       if (action === "undo" && this.controller.canUndo()) { event.preventDefault(); void this.controller.undo(); }
       else if (action === "redo" && this.controller.canRedo()) { event.preventDefault(); void this.controller.redo(); }
     });
-    root.createEl("h2", { text: "VAM 2.0 · Experimental" });
-    root.createEl("p", { text: "Legacy maps are loaded without migration. Changes require confirmation and reject concurrent edits.", cls: "vam2-muted" });
+    root.createEl("h2", { text: t("canvas.view.heading") });
+    root.createEl("p", { text: t("canvas.view.intro"), cls: "vam2-muted" });
     const maps = this.app.vault.getMarkdownFiles().filter(file => file.name === "Map.md");
     const selector = root.createEl("select");
-    selector.createEl("option", { text: "Select an existing Map.md", value: "" });
+    selector.createEl("option", { text: t("canvas.map.select"), value: "" });
     for (const file of maps) selector.createEl("option", { text: file.path, value: file.path });
     selector.value = this.legacyPath ?? "";
     selector.addEventListener("change", () => {
@@ -357,63 +422,64 @@ class MapView extends ItemView {
 
     if (this.legacy) {
       root.createEl("h3", { text: this.legacy.map.title });
-      root.createEl("button", { text: "Reload from vault" }).addEventListener("click", () => {
+      root.createEl("button", { text: t("canvas.map.reload") }).addEventListener("click", () => {
         const file = this.legacyPath ? this.app.vault.getAbstractFileByPath(this.legacyPath) : null;
         if (file instanceof TFile) void this.openLegacy(file);
       });
       const historyRow = root.createDiv({ cls: "vam2-title-editor" });
-      const undoButton = historyRow.createEl("button", { text: "Undo" });
+      const undoButton = historyRow.createEl("button", { text: t("canvas.history.undo") });
       undoButton.disabled = !this.controller.canUndo();
       undoButton.addEventListener("click", () => { void this.controller.undo(); });
-      const redoButton = historyRow.createEl("button", { text: "Redo" });
+      const redoButton = historyRow.createEl("button", { text: t("canvas.history.redo") });
       redoButton.disabled = !this.controller.canRedo();
       redoButton.addEventListener("click", () => { void this.controller.redo(); });
       const titleRow = root.createDiv({ cls: "vam2-title-editor" });
       const titleInput = titleRow.createEl("input", { type: "text", value: this.legacy.map.title });
-      titleRow.createEl("button", { text: "Rename map" }).addEventListener("click", () => {
-        if (titleInput.value.trim() && window.confirm("Save new map title to Map.md?")) {
+      titleRow.createEl("button", { text: t("canvas.map.rename") }).addEventListener("click", () => {
+        if (titleInput.value.trim() && window.confirm(t("canvas.map.renameConfirm"))) {
           void this.editLegacy({ type: "rename-map", title: titleInput.value });
         }
       });
-      root.createEl("p", { text: this.legacy.map.nodes.length + " topics · drag cards or use arrow keys to move (undoable). Drag the background to pan, Ctrl+wheel to zoom." });
+      root.createEl("p", { text: t("canvas.map.summary", { count: this.legacy.map.nodes.length }) });
       const addRow = root.createDiv({ cls: "vam2-title-editor" });
       const notePicker = addRow.createEl("select");
-      notePicker.createEl("option", { text: "Choose an existing Markdown note", value: "" });
+      notePicker.createEl("option", { text: t("canvas.note.choose"), value: "" });
       for (const note of this.app.vault.getMarkdownFiles()) {
         if (note.path === this.legacyPath || this.legacy.map.nodes.some(node => node.path === note.path)) continue;
         notePicker.createEl("option", { text: note.path, value: note.path });
       }
-      addRow.createEl("button", { text: "Add note to map" }).addEventListener("click", () => {
-        if (!notePicker.value || !window.confirm("Add this existing note to Map.md?")) return;
+      addRow.createEl("button", { text: t("canvas.note.add") }).addEventListener("click", () => {
+        if (!notePicker.value || !window.confirm(t("canvas.note.addConfirm"))) return;
         const at = placeNewNode(this.legacy?.map.nodes ?? [], null);
         void this.editLegacy({ type: "add-node", id: crypto.randomUUID(), path: notePicker.value, parentId: null, x: at.x, y: at.y });
       });
       const newRow = root.createDiv({ cls: "vam2-title-editor" });
-      const newTitle = newRow.createEl("input", { type: "text", cls: "vam2-new-topic-title", attr: { placeholder: "New topic title", "aria-label": "New topic title" } });
-      const newParent = newRow.createEl("select", { attr: { "aria-label": "Parent for new topic" } });
-      newParent.createEl("option", { text: "Root", value: "" });
+      const newTitle = newRow.createEl("input", { type: "text", cls: "vam2-new-topic-title", attr: { placeholder: t("canvas.topic.newTitle"), "aria-label": t("canvas.topic.newTitle") } });
+      const newParent = newRow.createEl("select", { attr: { "aria-label": t("canvas.topic.newParent") } });
+      newParent.createEl("option", { text: t("canvas.node.root"), value: "" });
       for (const node of this.legacy.map.nodes) newParent.createEl("option", { text: topicLabel(node), value: node.id });
-      newRow.createEl("button", { text: "Create topic note" }).addEventListener("click", () => {
+      newRow.createEl("button", { text: t("canvas.topic.create") }).addEventListener("click", () => {
         if (!newTitle.value.trim()) return;
         void this.createTopic(newTitle.value, newParent.value || null);
       });
+      this.renderSearch(root);
       this.renderCanvas(root, this.legacy.map.nodes);
-      root.createEl("button", { text: "Export HTML" }).addEventListener("click", () => { void this.exportHtml(); });
-      root.createEl("button", { text: "Export ebook" }).addEventListener("click", () => { void this.exportEbook(); });
-      root.createEl("button", { text: "Restore latest backup" }).addEventListener("click", () => { void this.restoreLatestBackup(); });
-      root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
+      root.createEl("button", { text: t("canvas.export.html") }).addEventListener("click", () => { void this.exportHtml(); });
+      root.createEl("button", { text: t("canvas.export.ebook") }).addEventListener("click", () => { void this.exportEbook(); });
+      root.createEl("button", { text: t("canvas.backup.restoreLatest") }).addEventListener("click", () => { void this.restoreLatestBackup(); });
+      root.createEl("button", { text: t("canvas.map.close") }).addEventListener("click", () => {
         this.closeLegacy();
       });
       return;
     }
 
-    root.createEl("h3", { text: this.map.title + " · in-memory demo" });
+    root.createEl("h3", { text: t("canvas.demo.heading", { title: this.map.title }) });
     const list = root.createEl("ul");
     for (const topic of this.map.topics) list.createEl("li", { text: topic.title });
-    root.createEl("button", { text: "Add demo topic" }).addEventListener("click", () => {
+    root.createEl("button", { text: t("canvas.demo.add") }).addEventListener("click", () => {
       this.map = applyCommand(this.map, {
         type: "add-topic", id: crypto.randomUUID(),
-        title: "Topic " + (this.map.topics.length + 1), parentId: null
+        title: t("canvas.demo.topic", { n: this.map.topics.length + 1 }), parentId: null
       });
       this.render();
     });

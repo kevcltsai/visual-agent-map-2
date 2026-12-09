@@ -22,3 +22,6 @@
 .vam2-canvas > .vam2-connections { overflow: visible; width: 1px; height: 1px; }
 .vam2-topic-card { cursor: move; user-select: none; }
 .vam2-topic-card.is-dragging { opacity: 0.85; box-shadow: var(--shadow-l); z-index: 1; }
+.vam2-search { margin: 8px 0; }
+.vam2-search-input { width: 100%; max-width: 420px; }
+.vam2-search-results { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px; }
