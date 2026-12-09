@@ -28,3 +28,36 @@ export function discoverMaps(files: readonly { path: string; text: string }[]): 
   }
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
+
+function fold(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function basename(path: string): string {
+  return path.replace(/^.*\//, "").replace(/\.md$/i, "");
+}
+
+/**
+ * Ranks discovered maps for a picker (MAP-01). Case/width-insensitive (NFKC), CJK-safe.
+ * Score: exact title/file name > title prefix > title substring > path substring; non-matches
+ * are dropped. Empty query returns all maps sorted by path. Ties break by title, then path,
+ * so the order is deterministic regardless of input order. Pure; never mutates `maps`.
+ */
+export function rankMaps(maps: readonly DiscoveredMap[], query: string): DiscoveredMap[] {
+  const q = fold(query);
+  const cmp = (a: DiscoveredMap, b: DiscoveredMap) =>
+    (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  if (!q) return [...maps].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const scored: { map: DiscoveredMap; score: number }[] = [];
+  for (const map of maps) {
+    const title = fold(map.title);
+    const name = fold(basename(map.path));
+    let score = 0;
+    if (title === q || name === q) score = 4;
+    else if (title.startsWith(q) || name.startsWith(q)) score = 3;
+    else if (title.includes(q) || name.includes(q)) score = 2;
+    else if (fold(map.path).includes(q)) score = 1;
+    if (score > 0) scored.push({ map, score });
+  }
+  return scored.sort((a, b) => b.score - a.score || cmp(a.map, b.map)).map(s => s.map);
+}
