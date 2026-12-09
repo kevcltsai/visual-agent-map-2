@@ -1,9 +1,11 @@
-import { Plugin, ItemView, WorkspaceLeaf, Notice, TFile } from "obsidian";
+import { Plugin, ItemView, WorkspaceLeaf, Notice, TFile, TAbstractFile } from "obsidian";
 import { createMap, applyCommand, type TopicMap } from "./domain/map";
 import { readLegacyMap, topicLabel, type LegacyDocument, type LegacyNode } from "./adapters/legacy-map";
 import { beginDrag, descendantCount, edgesFor, finishDrag, fitToNodes, nudge, pan, placeNewNode, sanitizeViewport, updateDrag, visibleNodes, zoomAt, type Viewport } from "./features/canvas/canvas-model";
 import { type LegacyEdit } from "./adapters/legacy-edit";
-import { applyLegacyEdit, canRedo, canUndo, createLegacyHistory, redoLegacy, undoLegacy, type LegacyHistory, type ReadText, type WriteText } from "./application/legacy-history";
+import { freeExportPath, legacyToTopicMap } from "./adapters/legacy-topic-map";
+import { exportMapToHtml } from "./features/export/html-export";
+import { applyLegacyEdit, canRedo, canUndo, compareAndSwap, createLegacyHistory, reconcileExternal, redoLegacy, undoLegacy, type LegacyHistory, type ReadText, type WriteText } from "./application/legacy-history";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -17,7 +19,48 @@ class MapView extends ItemView {
 
   getViewType(): string { return VIEW_TYPE; }
   getDisplayText(): string { return "VAM 2.0"; }
-  async onOpen(): Promise<void> { this.render(); }
+  async onOpen(): Promise<void> {
+    this.registerEvent(this.app.vault.on("modify", file => { void this.onExternalModify(file); }));
+    this.registerEvent(this.app.vault.on("delete", file => {
+      if (file.path === this.legacyPath) { new Notice("Map file was deleted; preview closed"); this.closeLegacy(); }
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (oldPath === this.legacyPath) this.legacyPath = file.path;
+    }));
+    this.render();
+  }
+
+  private closeLegacy(): void {
+    this.legacy = null; this.legacyPath = null; this.history = null; this.view = sanitizeViewport(undefined); this.render();
+  }
+
+  /** Writes a standalone HTML copy next to Map.md. Create-only: never overwrites an existing file. */
+  private async exportHtml(): Promise<void> {
+    if (!this.legacy || !this.legacyPath) return;
+    try {
+      const html = exportMapToHtml(legacyToTopicMap(this.legacy.map), [], { resolveImage: () => null });
+      const base = this.legacyPath.replace(/\.md$/i, "");
+      const target = freeExportPath(base, path => this.app.vault.getAbstractFileByPath(path) !== null);
+      await this.app.vault.create(target, html);
+      new Notice("Exported " + target);
+    } catch (error) {
+      new Notice("HTML export failed: " + String(error));
+    }
+  }
+
+  /** Our own writes are ignored; any other change to the open Map.md resets history to disk. */
+  private async onExternalModify(file: TAbstractFile): Promise<void> {
+    if (this.saving || !(file instanceof TFile) || file.path !== this.legacyPath || !this.history) return;
+    const disk = await this.app.vault.read(file);
+    if (this.saving || file.path !== this.legacyPath || !this.history) return;
+    const result = reconcileExternal(this.history, disk);
+    if (result.kind === "unchanged") return;
+    if (result.kind === "invalid") { new Notice("Map.md changed externally and is not valid; edits are blocked until fixed: " + result.error); return; }
+    this.history = result.history;
+    this.legacy = readLegacyMap(result.history.present);
+    new Notice("Map.md changed outside VAM; reloaded (undo history cleared)");
+    this.render();
+  }
 
   private async openLegacy(file: TFile): Promise<void> {
     try {
@@ -43,15 +86,22 @@ class MapView extends ItemView {
     const file = this.app.vault.getAbstractFileByPath(this.legacyPath);
     if (!(file instanceof TFile)) { new Notice("Map file no longer exists"); return; }
     this.saving = true;
+    let failed = false;
     try {
-      this.history = await step(this.history, () => this.app.vault.read(file), text => this.app.vault.modify(file, text));
+      const expected = this.history.present;
+      // Atomic compare-and-swap under the vault write lock; never clobbers concurrent edits.
+      const write = async (text: string): Promise<void> => { await this.app.vault.process(file, compareAndSwap(expected, text)); };
+      this.history = await step(this.history, () => this.app.vault.read(file), write);
       this.legacy = readLegacyMap(this.history.present);
       this.render();
     } catch (error) {
       new Notice("Map not saved: " + String(error));
+      failed = true;
     } finally {
       this.saving = false;
     }
+    // A concurrent external modify event may have been skipped while saving; re-sync from disk.
+    if (failed) await this.onExternalModify(file);
   }
 
   /** Interactive pan/zoom canvas. Drag or arrow-key moves persist via the guarded history (undoable). */
@@ -246,8 +296,9 @@ class MapView extends ItemView {
         void this.editLegacy({ type: "add-node", id: crypto.randomUUID(), path: notePicker.value, parentId: null, x: at.x, y: at.y });
       });
       this.renderCanvas(root, this.legacy.map.nodes);
+      root.createEl("button", { text: "Export HTML" }).addEventListener("click", () => { void this.exportHtml(); });
       root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
-        this.legacy = null; this.legacyPath = null; this.history = null; this.view = sanitizeViewport(undefined); this.render();
+        this.closeLegacy();
       });
       return;
     }

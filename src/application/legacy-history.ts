@@ -70,3 +70,35 @@ export async function redoLegacy(history: LegacyHistory, read: ReadText, write: 
   while (past.length > history.limit) past.shift();
   return { ...history, past, present: next, future: rest };
 }
+
+/**
+ * Builds an atomic compare-and-swap transform for `Vault.process`. The vault invokes it with
+ * the current on-disk text inside its own write lock, closing the gap between the guarded
+ * read and the write in `replaceGuarded`.
+ */
+export function compareAndSwap(expected: string, next: string): (current: string) => string {
+  return current => {
+    if (current !== expected) throw new Error(CONFLICT_MESSAGE);
+    return next;
+  };
+}
+
+export type ExternalReconcile =
+  | { readonly kind: "unchanged"; readonly history: LegacyHistory }
+  | { readonly kind: "reloaded"; readonly history: LegacyHistory }
+  | { readonly kind: "invalid"; readonly history: LegacyHistory; readonly error: string };
+
+/**
+ * Reconciles in-memory history with text observed on disk after an external modify event.
+ * Our own writes match `present` and are ignored. Any other change wins: history is reset to
+ * the disk text (undo stack dropped, so undo can never resurrect pre-conflict content). An
+ * unparsable disk text keeps the old history, whose guarded writes will then refuse to run.
+ */
+export function reconcileExternal(history: LegacyHistory, disk: string): ExternalReconcile {
+  if (disk === history.present) return { kind: "unchanged", history };
+  try {
+    return { kind: "reloaded", history: createLegacyHistory(disk, history.limit) };
+  } catch (error) {
+    return { kind: "invalid", history, error: error instanceof Error ? error.message : String(error) };
+  }
+}

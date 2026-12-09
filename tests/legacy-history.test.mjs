@@ -107,3 +107,35 @@ test("topic labels strip only a trailing .md extension", () => {
   assert.equal(topicLabel({ id: "a", path: "Folder/Upper.MD" }), "Upper");
   assert.equal(topicLabel({ id: "fallback", path: "Folder/.md" }), "fallback");
 });
+
+test("compareAndSwap refuses to replace text that changed under the vault lock", () => {
+  assert.equal(H.compareAndSwap("a", "b")("a"), "b");
+  assert.throws(() => H.compareAndSwap("a", "b")("a-edited-elsewhere"), new RegExp(H.CONFLICT_MESSAGE));
+});
+
+test("undo after an external edit and CAS-backed write never overwrites the external text", async () => {
+  const vault = fakeVault(fixture);
+  let h = H.createLegacyHistory(fixture);
+  h = await H.applyLegacyEdit(h, vault.read, vault.write, { type: "move", id: "rich", x: 5, y: 6 });
+  const external = vault.text.replace('"x": 5', '"x": 7');
+  // External write lands between the guarded read and the atomic write.
+  const write = async next => { vault.text = external; vault.text = H.compareAndSwap(h.present, next)(vault.text); };
+  await assert.rejects(H.undoLegacy(h, vault.read, write), new RegExp(H.CONFLICT_MESSAGE));
+  assert.equal(vault.text, external);
+});
+
+test("reconcileExternal ignores own writes, reloads on external change, keeps history on invalid text", async () => {
+  const vault = fakeVault(fixture);
+  let h = H.createLegacyHistory(fixture);
+  h = await H.applyLegacyEdit(h, vault.read, vault.write, { type: "move", id: "rich", x: 5, y: 6 });
+  assert.equal(H.reconcileExternal(h, vault.text).kind, "unchanged");
+  const external = vault.text.replace('"x": 5', '"x": 8');
+  const reloaded = H.reconcileExternal(h, external);
+  assert.equal(reloaded.kind, "reloaded");
+  assert.equal(reloaded.history.present, external);
+  assert.equal(H.canUndo(reloaded.history), false);
+  assert.equal(H.canRedo(reloaded.history), false);
+  const invalid = H.reconcileExternal(h, "not a map");
+  assert.equal(invalid.kind, "invalid");
+  assert.equal(invalid.history, h);
+});
