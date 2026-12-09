@@ -75,3 +75,22 @@ Read-only documentation audit pinned to VAM 1.x main commit `95992a00f53f5a6abb7
 | REL-02 | Stop CLI subprocesses on quit, no telemetry or stored API keys | lifecycle and privacy verification |
 
 Next priority: audit actual source command registrations, settings, view actions and persistence schemas against this inventory; map each row to exact source and candidate evidence. Then deliver usable vertical slices, starting with safe map lifecycle and provider/UI wiring. Do not treat these 41 rows as a final denominator until source audit is complete.
+
+
+## Source-level audit supplement (command registrations and product contract)
+
+Read-only audit of VAM 1.x pinned main `95992a00f53f5a6abb7ea18cf5622f3a71e212d0`. Evidence: `main.ts` command registrations (lines 837–915, 1576–1585, 1727–1845), `ui/settings-tab.ts` (lines 579–617, 856–1205), `PRODUCT.md`, and tree paths `ai/runtime/claude-code-cli.ts`, `ai/runtime/codex-app-server.ts`. This is a source-level sample, not a completed baseline audit. Verify release-vs-main behavior and the dynamic CARD_COMMANDS inventory before freezing the denominator.
+
+| ID | Workflow | Required evidence |
+|---|---|---|
+| MAP-08 | Import an outline and outline exchange; preserve hierarchy and note contents | authentic format fixtures, preview/apply, cancel and error recovery |
+| MAP-09 | Add free text nodes and summary brackets; open topic outline | persistence, selection constraints, layout and desktop interaction |
+| DATA-05 | Rebuild references and normalize generated note filenames | reference integrity, conflict handling and no user-note loss |
+| NOTE-03 | Manage reusable note style files and structure/voice/reference settings | settings migration, editing, preservation and actual AI application |
+| UX-03 | Theme-aware native Obsidian UI, keyboard/screen-reader controls and Traditional Chinese IME input | light/dark, focus/ARIA and IME desktop tests |
+| AI-11 | Provider-specific readiness, discovery, repair and localized command refresh | Claude CLI and Codex App Server contract tests, live readiness and failure evidence |
+
+Existing rows remain mandatory. AI-01/AI-06 must distinguish Claude CLI from the upstream Codex App Server behavior; AI-09 must cover research timeout, short-research policy, automatic-call limit, image/video/diagram options; BOOK-04 must cover per-stage model settings and picture refind/deduplication. CHAT-01/02 must satisfy the product contract: map remains visible during chat, large changes require confirmation, result lines identify what changed, restricted Markdown rendering treats model output as untrusted. Do not duplicate these requirements as separate counted rows.
+
+## Next planning checkpoint
+Use the acceptance IDs to plan complete vertical slices rather than isolated modules. First close existing partially implemented flows where shared dependencies are ready. For every wave, state the exact remaining acceptance gap and what a user can newly do after integration. Finish or explicitly justify any deferred wiring before starting another disconnected component. Keep PARITY.md current rather than appending contradictory historical status. Keep implementation progress, automated verification, and desktop/real-provider acceptance separate. Do not spend additional reservations solely to increase unit-test count or reorganize management files. Preserve the existing event-driven workflow and authorized budget.
