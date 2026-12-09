@@ -1,17 +1,6 @@
 name: Parallel VAM 2 development
 on:
   workflow_dispatch:
-    inputs:
-      rounds:
-        description: "Rounds per lane (four lanes run concurrently)"
-        type: choice
-        options: ["1", "2", "4"]
-        default: "1"
-      budget_usd:
-        description: "Model budget per round across planner, lanes and integration (USD)"
-        type: choice
-        options: ["2", "5", "10"]
-        default: "5"
   push:
     branches: [main]
     paths: ["docs/AUTODEV-START"]
@@ -22,7 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       base: ${{ steps.plan.outputs.base }}
@@ -30,6 +21,7 @@ jobs:
       lane_budget: ${{ steps.plan.outputs.lane_budget }}
       integration_budget: ${{ steps.plan.outputs.integration_budget }}
       planner_budget: ${{ steps.plan.outputs.planner_budget }}
+      reservation: ${{ steps.reserve.outputs.reservation }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +29,8 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          REQUESTED_ROUNDS: ${{ inputs.rounds || '1' }}
-          REQUESTED_BUDGET: ${{ inputs.budget_usd || '5' }}
+          REQUESTED_ROUNDS: '1'
+          REQUESTED_BUDGET: '5'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -54,8 +46,35 @@ jobs:
           echo "lane_budget=$(awk -v b="$REQUESTED_BUDGET" 'BEGIN {printf "%.2f", int(b*100*0.175)/100}')" >> "$GITHUB_OUTPUT"
           echo "integration_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", r*(b-int(b*100*0.175)/100*4-b*0.10)}')" >> "$GITHUB_OUTPUT"
           echo "planner_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", b*r*0.10}')" >> "$GITHUB_OUTPUT"
-          echo "### Parallel plan: four lanes, $REQUESTED_ROUNDS round(s), total model cap USD $((REQUESTED_BUDGET * REQUESTED_ROUNDS))" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Parallel plan: four lanes, one round, model invocation caps total USD 5" >> "$GITHUB_STEP_SUMMARY"
+      - name: Reserve one US$5 wave before any paid calls
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          prefix=vam2-budget-20261209-wave-
+          remote_tags=$(git ls-remote --tags --refs origin "refs/tags/${prefix}*")
+          used=0
+          if test -n "$remote_tags"; then
+            used=$(printf '%s\n' "$remote_tags" | wc -l)
+          fi
+          if (( used >= 20 )); then
+            echo "::error::Authorized US$100 reservation budget exhausted. No paid agents started."
+            exit 1
+          fi
+          slot=$(printf '%02d' "$((used + 1))")
+          tag="${prefix}${slot}"
+          git config user.name "vam2-budget[bot]"
+          git config user.email "vam2-budget[bot]@users.noreply.github.com"
+          git tag -a "$tag" "$GITHUB_SHA" -m "Reserve USD 5 for run $GITHUB_RUN_ID; total reserved USD $(((used + 1) * 5))"
+          gh auth setup-git
+          git push origin "refs/tags/$tag:refs/tags/$tag"
+          echo "reservation=$tag" >> "$GITHUB_OUTPUT"
+          echo "### Budget reservation: $tag; reserved USD $(((used + 1) * 5))/100, unreserved USD $(((19 - used) * 5))" >> "$GITHUB_STEP_SUMMARY"
   plan-spec:
+    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -92,6 +111,7 @@ jobs:
           path: ${{ runner.temp }}/spec/TECH-SPEC.md
           if-no-files-found: error
   develop:
+    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
     needs: [prepare, plan-spec]
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -135,6 +155,7 @@ jobs:
           path: ${{ runner.temp }}/vam2-patch/
           if-no-files-found: error
   integrate:
+    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
     needs: [prepare, plan-spec, develop]
     runs-on: ubuntu-latest
     timeout-minutes: 120
