@@ -46,3 +46,32 @@ Each row is a user workflow, not a file or scaffold. Evidence must name implemen
 
 ## 100% completion rule
 Every audited VAM 1.x workflow and supported user-visible behavior must have passing acceptance evidence on the same candidate SHA. No missing or partial workflow, unverified integration, or unresolved known blocking regression qualifies as complete. Implementation and architecture may differ from VAM 1.x; observable functional compatibility is required. Do not reduce the denominator to satisfy the gate. Manual Obsidian and real provider checks remain mandatory where applicable. Continue only within authorized cumulative budget.
+
+## Baseline audit supplement (2026-12-09)
+Read-only documentation audit pinned to VAM 1.x main commit `95992a00f53f5a6abb7ea18cf5622f3a71e212d0` (includes unreleased behavior; distinguish released 0.37.2 and main in subsequent source audit). Sources: README.md, INSTALL.md, CHANGELOG.md. These are additional acceptance rows, all unverified; retain the original 20. This is not yet an exhaustive source audit.
+
+| ID | Workflow | Required evidence |
+|---|---|---|
+| MAP-06 | Multi-select, merge, bulk color/size, focus branch, outline reorder, global map search | UI and persistence tests |
+| MAP-07 | Keyboard shortcuts, command palette, hover previews, progressive note loading | desktop interaction and large-map tests |
+| CHAT-01 | Map chat plan confirmation, prompt completion, suggested next steps, source attribution | action thresholds and fixture/UI tests |
+| CHAT-02 | Reply-scoped undo, intervening edits, saved chat notes, interrupted plan resume | concurrency and persistence tests |
+| CHAT-03 | Topic chat scoped edits, queued instructions, stop, tabs, per-task model | scope and cancellation tests |
+| CHAT-04 | Cross-map read-only context, selected/open/dropped notes, ranking and note edits | context and privacy boundaries |
+| AI-06 | Provider consent, independent model/reasoning settings, per-run provider pinning | settings and CLI integration |
+| AI-07 | Knowledge versus issue tree ordering, tree selection, shared figures and dependencies | scheduling and consistency fixtures |
+| AI-08 | Stale dependent cards, Proofread all diff review and atomic undo, table/chart consistency | persistence and regression fixtures |
+| AI-09 | Research quality controls, image/video/chart search, call estimates and limits, source proofreading failure | bounded orchestration and recovery |
+| AI-10 | Synthesis, merge, note styles and living-card update | content preservation and UI tests |
+| NOTE-01 | AI annotations on selections, batch apply and editor undo | note safety and desktop tests |
+| NOTE-02 | Image translation replace/add, preserve original, opt-out | provider and attachment tests |
+| BOOK-04 | Book settings chat, per-turn undo, restart/resume, rerun chapter, picture replacement | recovery and UI tests |
+| BOOK-05 | Book validation blockers/hints, chapter covers, nested contents and reading position | export and navigation tests |
+| IMG-02 | Anchor drag/edit/delete, linked topic visibility and preview before apply | geometry and persistence tests |
+| SHARE-03 | Share options, translations, embedded notes/attachments/math/media, privacy scan and user-selected destination | offline and leak-prevention tests |
+| DATA-03 | Workspace discovery/repair, checked backups and restore, rename/move during writes | real vault recovery tests |
+| DATA-04 | Legacy AIM and hidden hypothesis maps open; retired features preserve existing notes | historical fixtures |
+| UX-02 | Persistent interface language independent of content, debug log, opt-in exchange logs and clear | settings/privacy tests |
+| REL-02 | Stop CLI subprocesses on quit, no telemetry or stored API keys | lifecycle and privacy verification |
+
+Next priority: audit actual source command registrations, settings, view actions and persistence schemas against this inventory; map each row to exact source and candidate evidence. Then deliver usable vertical slices, starting with safe map lifecycle and provider/UI wiring. Do not treat these 41 rows as a final denominator until source audit is complete.
