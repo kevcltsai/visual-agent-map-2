@@ -127,6 +127,20 @@ class MapView extends ItemView {
           });
         }
         const actions = card.createDiv({ cls: "vam2-card-actions" });
+        const parentPicker = actions.createEl("select");
+        parentPicker.createEl("option", { text: "Root", value: "" });
+        for (const candidate of nodes) {
+          if (candidate.id !== node.id) {
+            parentPicker.createEl("option", { text: candidate.path.split("/").pop() || candidate.id, value: candidate.id });
+          }
+        }
+        parentPicker.value = node.parentId ?? "";
+        actions.createEl("button", { text: "Set parent" }).addEventListener("click", () => {
+          const parentId = parentPicker.value || null;
+          if (parentId !== node.parentId && window.confirm("Save new parent relationship?")) {
+            void this.editLegacy({ type: "reparent", id: node.id, parentId });
+          }
+        });
         actions.createEl("button", { text: "Remove" }).addEventListener("click", () => {
           if (window.confirm("Remove this node and its descendants from the map? Notes will not be deleted.")) {
             void this.editLegacy({ type: "remove-node", id: node.id });
