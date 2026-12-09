@@ -9,6 +9,7 @@ class MapView extends ItemView {
   private map: TopicMap = createMap("demo", "VAM 2.0");
   private legacy: LegacyDocument | null = null;
   private legacyPath: string | null = null;
+  private saving = false;
 
   getViewType(): string { return VIEW_TYPE; }
   getDisplayText(): string { return "VAM 2.0"; }
@@ -27,7 +28,8 @@ class MapView extends ItemView {
   }
 
   private async editLegacy(edit: LegacyEdit): Promise<void> {
-    if (!this.legacyPath || !this.legacy) return;
+    if (!this.legacyPath || !this.legacy || this.saving) return;
+    this.saving = true;
     const file = this.app.vault.getAbstractFileByPath(this.legacyPath);
     if (!(file instanceof TFile)) { new Notice("Map file no longer exists"); return; }
     try {
@@ -41,6 +43,8 @@ class MapView extends ItemView {
       this.render();
     } catch (error) {
       new Notice("Map not saved: " + String(error));
+    } finally {
+      this.saving = false;
     }
   }
 
