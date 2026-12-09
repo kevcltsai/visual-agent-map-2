@@ -1,5 +1,8 @@
 # VAM 2.0 autonomous development contract
 
+## ACTIVE HOLD — 2026-12-09
+The manager has temporarily held all new paid development for cost and usable-product review after the owner reported about US$30 in actual spend without an accepted usable product. Do not dispatch, recover, rerun, or remove the prepare-job hold until the owner explicitly authorizes resuming paid work. Read-only inspection and review remain permitted. Preserve the existing candidate, budget tags, artifacts and PR #3. Do not claim actual project-attributed spend from reservation tags. Before proposing resumption, show an installable candidate or an independently evidenced blocker, the exact remaining gaps, and a materially more cost-effective plan. This hold supersedes continuation instructions below.
+
 ## Objective
 Make VAM 2.0 a production-grade, maintainable Obsidian plugin that can replace VAM 1.x. The target is **100% verified feature parity**, measured by evidence in `docs/PARITY.md`, not by commit count or an agent's subjective percentage.
 
