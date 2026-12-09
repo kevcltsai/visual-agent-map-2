@@ -1,1 +1,2 @@
-Start first parallel development wave. Four lanes plus integration. One wave, total model budget cap USD 5. Existing API key; no budget increase. 2026-12-09.
+Authorized budget campaign 2026-12-09 — initial wave request 001.
+User authorized US$100 cumulative future Claude API budget, max US$5 reserved per wave. Aim at 100% audited VAM 1.x feature parity. Continue from autodev/integration, PR #3. Reserve budget before calling paid agents.
