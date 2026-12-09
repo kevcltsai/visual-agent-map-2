@@ -16,6 +16,10 @@ import { createViewController, type ViewController } from "./features/canvas/vie
 import { ensureCanvasCatalog, setLocale, t } from "./features/canvas/i18n";
 import { searchNodes } from "./features/canvas/map-search";
 import type { AgentProvider } from "./features/agents/provider";
+import { loadPluginSettings, type PluginSettings } from "./features/agents/plugin-settings";
+import { createProviderRegistry, type ProviderRegistry } from "./features/agents/provider-registry";
+import { createNodeSpawn } from "./adapters/obsidian/node-spawn";
+import { VamSettingsTab } from "./ui/settings-tab";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -518,11 +522,23 @@ export default class Vam2Plugin extends Plugin {
       if (result.conflicts.length) new Notice("Could not update map(s) after rename (not retried): " + result.conflicts.join(", "), 10000);
     }).catch(error => { new Notice("Map rename repair failed: " + String(error)); });
   }
+  private vamSettings: PluginSettings = loadPluginSettings(undefined);
+  /** AI-01/REL-02: every CLI child goes through this registry so onunload can kill it. */
+  private registry: ProviderRegistry = createProviderRegistry(createNodeSpawn(), () => this.vamSettings.provider);
   async onload(): Promise<void> {
+    this.vamSettings = loadPluginSettings(await this.loadData());
+    this.addSettingTab(new VamSettingsTab(this.app, this, {
+      settings: () => this.vamSettings,
+      save: async next => { this.vamSettings = loadPluginSettings(next); await this.saveData(this.vamSettings); },
+      registry: this.registry,
+    }));
+    this.addCommand({ id: "check-ai-provider", name: "Check AI provider", callback: () => {
+      void this.registry.health().then(r => { new Notice((r.ok ? "Provider OK: " : "Provider unavailable: ") + r.detail, 8000); });
+    } });
     this.app.workspace.onLayoutReady(() => {
       this.registerEvent(this.app.vault.on("rename", (file, oldPath) => { this.queueClosedMapRepair(oldPath, file.path); }));
     });
-    this.registerView(VIEW_TYPE, leaf => new MapView(leaf));
+    this.registerView(VIEW_TYPE, leaf => { const v = new MapView(leaf); v.setProviderSource(() => this.registry.current()); return v; });
     this.addRibbonIcon("network", "Open VAM 2.0", () => { void this.activateView(); });
     this.addCommand({ id: "open-map", name: "Open experimental map", callback: () => { void this.activateView(); } });
     this.addCommand({ id: "create-map", name: "Create new map", callback: () => { void this.createMap(); } });
@@ -533,6 +549,7 @@ export default class Vam2Plugin extends Plugin {
       if (!this.mapView()?.focusNewTopic()) new Notice("Open a map first to create a topic note");
     } });
   }
+  onunload(): void { this.registry.killAll(); }
   private mapView(): MapView | null {
     const view = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0]?.view;
     return view instanceof MapView ? view : null;
