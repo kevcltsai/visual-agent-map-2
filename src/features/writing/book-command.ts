@@ -4,6 +4,9 @@ import type { AgentProvider } from "../agents/provider";
 import type { ImageAnchor } from "../images/image-anchors";
 import { createBookFlow, type BookFlow, type BookFlowState } from "./book-flow";
 import { messages } from "./messages";
+import type { ChapterSource } from "./chapter-author";
+import type { BookOutline } from "./outline";
+import type { TopicMap } from "../../domain/map";
 import { handleOutlineReviewEvent, outlineReviewView, type OutlineReviewEvent, type OutlineReviewOutcome, type OutlineReviewView } from "./outline-review";
 
 /**
@@ -36,6 +39,13 @@ export interface BookCommandDeps {
   anchors?(): readonly ImageAnchor[];
   language?(): string | undefined;
   t?: Translate;
+  /**
+   * BOOK-02 (opt-in): read-only access to a topic note (vault path from the map node). When set,
+   * confirm authors chapter text from the provider, falling back to note text, then the title.
+   */
+  readNote?: (path: string) => Promise<string | null>;
+  /** Max parallel chapter calls (default 2). */
+  chapterConcurrency?: number;
 }
 
 export const BOOK_COMMAND_ID = "export-ebook-reviewed";
@@ -65,6 +75,26 @@ export function createEbookWriter(mapPath: string, exists: (p: string) => boolea
   };
 }
 
+/** Topics in confirmed outline order (deduplicated), each with its note text read-only. */
+export async function chapterSources(doc: LegacyDocument, map: TopicMap, outline: BookOutline,
+  readNote: (path: string) => Promise<string | null>): Promise<ChapterSource[]> {
+  const titles = new Map(map.topics.map(t => [t.id, t.title] as const));
+  const paths = new Map(doc.map.nodes.map(n => [n.id, n.path] as const));
+  const seen = new Set<string>();
+  const out: ChapterSource[] = [];
+  for (const ch of outline.chapters) for (const id of ch.topicIds) {
+    if (seen.has(id) || !titles.has(id)) continue;
+    seen.add(id);
+    const path = paths.get(id);
+    let noteText: string | null = null;
+    if (typeof path === "string" && path.trim()) {
+      try { noteText = await readNote(path); } catch { noteText = null; }
+    }
+    out.push({ topicId: id, title: titles.get(id) ?? id, noteText });
+  }
+  return out;
+}
+
 /** Builds a review session for the active map, or notifies and returns null when no map is open. */
 export function startBookReview(deps: BookCommandDeps): BookReviewSession | null {
   const t = deps.t ?? defaultTranslate;
@@ -83,6 +113,12 @@ export function startBookReview(deps: BookCommandDeps): BookReviewSession | null
     anchors: deps.anchors?.() ?? [],
     language: deps.language?.(),
     exportBook: html => write(html),
+    renderOptions: { toc: true, tocLabel: t("writing.toc.label"), lang: deps.language?.() },
+    chapters: deps.readNote ? {
+      provider: deps.provider(),
+      concurrency: deps.chapterConcurrency,
+      sources: outline => chapterSources(doc, map, outline, deps.readNote!),
+    } : undefined,
     onChange: state => { const v = outlineReviewView(state); for (const l of listeners) l(v); },
   });
   let closed = false;

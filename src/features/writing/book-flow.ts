@@ -1,6 +1,8 @@
 import type { TopicMap } from "../../domain/map";
 import type { AgentProvider } from "../agents/provider";
 import type { ImageAnchor } from "../images/image-anchors";
+import { authorChapters, chapterTextMap, type ChapterSource } from "./chapter-author";
+import type { BookOutline } from "./outline";
 import {
   abandonBook, removeChapter, renameChapter, renderBook, reorderChapter, setBookTitle, startOutline, useFallback,
   type BookState, type RenderBookOptions,
@@ -34,6 +36,8 @@ export interface BookFlowState {
   readonly error?: string;
   /** Vault path created by a successful export. */
   readonly createdPath?: string;
+  /** Chapter authoring progress while status is "exporting" (BOOK-02). */
+  readonly progress?: { readonly done: number; readonly total: number };
 }
 
 export type ConfirmResult = { ok: true; path: string } | { ok: false; error: string };
@@ -68,6 +72,15 @@ export interface BookFlowDeps {
   /** Create-only export (e.g. via freeExportPath). Returns the created vault path. */
   readonly exportBook: (html: string, title: string) => Promise<string>;
   readonly onChange?: (state: BookFlowState) => void;
+  /**
+   * BOOK-02 (opt-in): author chapter text before export. `sources` lists topics in confirmed
+   * outline order; `provider` null means note text / title only. Cancel during authoring exports nothing.
+   */
+  readonly chapters?: {
+    sources(outline: BookOutline, signal: AbortSignal): Promise<readonly ChapterSource[]>;
+    readonly provider: AgentProvider | null;
+    readonly concurrency?: number;
+  };
 }
 
 export interface BookFlow {
@@ -86,6 +99,7 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 export function createBookFlow(deps: BookFlowDeps): BookFlow {
   let current: BookFlowState = { status: "idle", book: { phase: "idle" } };
   let controller: AbortController | null = null;
+  let authoring = false;
   const set = (next: BookFlowState): BookFlowState => {
     if (next !== current) { current = next; deps.onChange?.(current); }
     return current;
@@ -122,9 +136,39 @@ export function createBookFlow(deps: BookFlowDeps): BookFlow {
         return { ok: false, error: current.status === "exporting" ? "Export already in progress" : "Nothing to export" };
       }
       const outline = current.book.outline;
+      let renderOptions = deps.renderOptions;
+      if (deps.chapters) {
+        const before = current;
+        controller = new AbortController();
+        const signal = controller.signal;
+        authoring = true;
+        set({ ...current, status: "exporting", error: undefined, progress: { done: 0, total: 0 } });
+        let authored: Awaited<ReturnType<typeof authorChapters>>;
+        try {
+          const sources = await deps.chapters.sources(outline, signal);
+          authored = signal.aborted ? { chapters: [], cancelled: true } : await authorChapters(sources, deps.chapters.provider, {
+            signal, concurrency: deps.chapters.concurrency, language: deps.language, outlineTitle: outline.title,
+            onProgress: (done, total) => { if (!signal.aborted) set({ ...current, progress: { done, total } }); },
+          });
+        } catch (e) {
+          authoring = false;
+          controller = null;
+          if (signal.aborted) return { ok: false, error: "Cancelled" };
+          set({ ...before, error: message(e) });
+          return { ok: false, error: message(e) };
+        }
+        authoring = false;
+        controller = null;
+        if (authored.cancelled || signal.aborted) {
+          if ((current as BookFlowState).status !== "abandoned") set({ status: "abandoned", book: abandonBook(before.book) });
+          return { ok: false, error: "Cancelled" };
+        }
+        set(before);
+        renderOptions = { ...deps.renderOptions, text: { ...deps.renderOptions?.text, ...chapterTextMap(authored.chapters) } };
+      }
       let html: string;
       try {
-        html = renderBook(deps.map, outline, deps.anchors ?? [], deps.renderOptions);
+        html = renderBook(deps.map, outline, deps.anchors ?? [], renderOptions);
       } catch (e) {
         set({ ...current, error: message(e) });
         return { ok: false, error: message(e) };
@@ -145,6 +189,11 @@ export function createBookFlow(deps: BookFlowDeps): BookFlow {
     cancel() {
       controller?.abort();
       controller = null;
+      if (authoring) {
+        authoring = false;
+        set({ status: "abandoned", book: abandonBook(current.book) });
+        return;
+      }
       if (current.status === "exporting" || current.status === "done" || current.status === "abandoned") return;
       set({ status: "abandoned", book: abandonBook(current.book) });
     },

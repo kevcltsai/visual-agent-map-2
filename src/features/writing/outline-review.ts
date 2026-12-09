@@ -54,6 +54,8 @@ export interface OutlineReviewView {
   readonly confirm: { readonly enabled: boolean; readonly reasonKey?: string };
   readonly canEdit: boolean;
   readonly createdPath?: string;
+  /** BOOK-02 chapter authoring progress; render with `writing.status.authoring` ({done}/{total}). */
+  readonly progress?: { readonly done: number; readonly total: number };
 }
 
 export function outlineReviewView(s: BookFlowState): OutlineReviewView {
@@ -64,10 +66,11 @@ export function outlineReviewView(s: BookFlowState): OutlineReviewView {
     bookTitle: s.book.phase === "review" ? s.book.outline.title : "",
     rows: outlineRows(s),
     error: s.error,
-    statusKey: `writing.status.${s.status}`,
+    statusKey: s.status === "exporting" && s.progress ? "writing.status.authoring" : `writing.status.${s.status}`,
     confirm: gate.ok ? { enabled: true } : { enabled: false, reasonKey: `writing.blocked.${gate.reason}` },
     canEdit: s.status === "editing" && s.book.phase === "review",
     createdPath: s.createdPath,
+    ...(s.progress ? { progress: s.progress } : {}),
   };
 }
 

@@ -8,6 +8,36 @@ export interface EbookExportOptions {
    * `data:image/...;base64` URL. Returning null omits the image. Remote URLs are always rejected.
    */
   readonly resolveImage?: (path: string) => string | null;
+  /** BOOK-05: emit a nested table of contents (chapters → pages, nested by topic depth). */
+  readonly toc?: boolean;
+  /** Accessible label/heading for the contents (default "Contents"). */
+  readonly tocLabel?: string;
+}
+
+/** Nested contents: chapter entries hold their pages; pages nest by relative depth. Pure, escaped. */
+export function renderEbookToc(book: PictureBook, label = "Contents"): string {
+  if (!book.pages.length) return "";
+  type Item = { label: string; href: string | null; depth: number; children: Item[] };
+  const root: Item[] = [];
+  let chapterItem: Item | null = null;
+  let lastChapter: string | undefined;
+  let stack: Item[] = [];
+  book.pages.forEach((p, i) => {
+    if (p.chapter !== undefined && p.chapter !== lastChapter) {
+      chapterItem = { label: p.chapter, href: `#p${i + 1}`, depth: -1, children: [] };
+      root.push(chapterItem);
+      stack = [];
+    } else if (p.chapter === undefined && lastChapter !== undefined) { chapterItem = null; stack = []; }
+    lastChapter = p.chapter;
+    const item: Item = { label: p.heading, href: `#p${i + 1}`, depth: p.depth, children: [] };
+    while (stack.length && stack[stack.length - 1].depth >= p.depth) stack.pop();
+    const parent = stack[stack.length - 1];
+    (parent ? parent.children : chapterItem ? chapterItem.children : root).push(item);
+    stack.push(item);
+  });
+  const list = (items: Item[]): string => `<ol>${items.map(it =>
+    `<li><a href="${it.href}">${escapeHtml(it.label)}</a>${it.children.length ? list(it.children) : ""}</li>`).join("")}</ol>`;
+  return `<nav class="vam-toc" aria-label="${escapeHtml(label)}"><h2>${escapeHtml(label)}</h2>${list(root)}</nav>`;
 }
 
 /** Offline-only: data:image URLs or relative paths; no http(s), no protocol-relative. */
@@ -28,7 +58,8 @@ n.textContent=(i+1)+' / '+p.length;pv.disabled=i===0;nx.disabled=i===p.length-1;
 pv.addEventListener('click',function(){go(i-1)});nx.addEventListener('click',function(){go(i+1)});
 document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key==='PageDown'||e.key===' '){e.preventDefault();go(i+1)}
 else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();go(i-1)}else if(e.key==='Home'){go(0)}else if(e.key==='End'){go(p.length-1)}});
-var m=/^#p(\\d+)$/.exec(location.hash);go(m?parseInt(m[1],10)-1:0)})();`;
+function h(){var m=/^#p(\\d+)$/.exec(location.hash);return m?parseInt(m[1],10)-1:-1}
+if(typeof window!=='undefined')window.addEventListener('hashchange',function(){var k=h();if(k>=0&&k!==i)go(k)});go(Math.max(0,h()))})();`;
 
 /**
  * Renders a picture book as a single self-contained HTML ebook with page-turn navigation
@@ -67,6 +98,7 @@ button{font-size:1rem;padding:.4rem 1rem}@media print{nav{display:none}.vam-page
 </head>
 <body>
 <header><h1>${title}</h1></header>
+${options.toc ? renderEbookToc(book, options.tocLabel) : ""}
 <main data-map-id="${escapeHtml(book.mapId)}">
 ${pages}
 </main>
