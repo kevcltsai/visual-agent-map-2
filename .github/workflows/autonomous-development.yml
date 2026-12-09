@@ -23,6 +23,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: read
+  actions: write
 concurrency:
   group: vam2-autodev
   cancel-in-progress: false
@@ -68,7 +69,11 @@ jobs:
         run: |
           if [ "$(git rev-list --count "origin/${BASE_REF}..HEAD" 2>/dev/null || echo 0)" -gt 0 ]; then
             git push -u origin HEAD
-            gh pr create --base "${BASE_REF}" --head "autodev/run-${GITHUB_RUN_ID}" --title "Autonomous VAM 2 development (run ${GITHUB_RUN_ID})" --body "Agent-generated changes. Review required before merge. See workflow logs and CI results." || true
+            if ! gh pr create --base "${BASE_REF}" --head "autodev/run-${GITHUB_RUN_ID}" --title "Autonomous VAM 2 development (run ${GITHUB_RUN_ID})" --body "Agent-generated changes. Review required before merge. See workflow logs and CI results."; then
+              echo "::warning::Automatic PR creation unavailable; branch is safely published at https://github.com/${GITHUB_REPOSITORY}/tree/autodev/run-${GITHUB_RUN_ID}"
+              echo "### PR creation needs attention" >> "$GITHUB_STEP_SUMMARY"
+              echo "Branch: autodev/run-${GITHUB_RUN_ID}. Open https://github.com/${GITHUB_REPOSITORY}/compare/${BASE_REF}...autodev/run-${GITHUB_RUN_ID}?expand=1" >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "No changes to publish"
           fi
