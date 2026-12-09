@@ -5,13 +5,13 @@ import { beginDrag, descendantCount, edgesFor, finishDrag, fitToNodes, nudge, pa
 import { type LegacyEdit } from "./adapters/legacy-edit";
 import { freeExportPath, legacyToTopicMap } from "./adapters/legacy-topic-map";
 import { exportMapToHtml } from "./features/export/html-export";
-import { ensureBackup, listBackups, planRestore } from "./application/backup";
+import { listBackups, type BackupStore } from "./application/backup";
 import { defaultOutline } from "./features/writing/outline";
 import { renderBook } from "./features/writing/book-session";
 import { mapKeyAction, planNewTopicNote } from "./features/canvas/map-actions";
 import { planNewMap } from "./features/canvas/new-map";
 import { retargetMapForRename } from "./features/canvas/rename-follow";
-import { applyLegacyEdit, canRedo, canUndo, compareAndSwap, createLegacyHistory, recordLegacyState, reconcileExternal, redoLegacy, undoLegacy, type LegacyHistory, type ReadText, type WriteText } from "./application/legacy-history";
+import { createViewController, type ViewController } from "./features/canvas/view-controller";
 
 const VIEW_TYPE = "vam2-map";
 
@@ -19,10 +19,15 @@ class MapView extends ItemView {
   private map: TopicMap = createMap("demo", "VAM 2.0");
   private legacy: LegacyDocument | null = null;
   private legacyPath: string | null = null;
-  private history: LegacyHistory | null = null;
-  private saving = false;
-  /** Map path whose pre-edit state has been backed up and verified this session. */
-  private backedUp: string | null = null;
+  /** Single write path for Map.md: verified backup → compare-and-swap → undo history. */
+  private readonly controller: ViewController = createViewController({
+    read: async () => this.vault().read(this.mapFile()),
+    process: async fn => { await this.vault().process(this.mapFile(), fn); },
+    backups: this.backupStore(),
+    now: () => new Date(),
+    notify: msg => { new Notice(msg); },
+    changed: text => { this.adopt(text); },
+  });
   private view: Viewport = sanitizeViewport(undefined);
 
   getViewType(): string { return VIEW_TYPE; }
@@ -33,7 +38,7 @@ class MapView extends ItemView {
       if (file.path === this.legacyPath) { new Notice("Map file was deleted; preview closed"); this.closeLegacy(); }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (oldPath === this.legacyPath) { this.legacyPath = file.path; this.backedUp = null; }
+      if (oldPath === this.legacyPath) { this.legacyPath = file.path; this.controller.onRename(file.path); }
       else void this.followRename(oldPath, file.path);
     }));
     this.render();
@@ -41,25 +46,61 @@ class MapView extends ItemView {
 
   /** Keeps node links valid when a referenced note or folder is renamed; one undoable, guarded write. */
   private async followRename(oldPath: string, newPath: string): Promise<void> {
-    if (!this.history || !this.legacyPath) return;
-    try { if (retargetMapForRename(this.history.present, oldPath, newPath) === null) return; }
+    const present = this.controller.session?.history.present;
+    if (present === undefined) return;
+    let next: string | null;
+    try { next = retargetMapForRename(present, oldPath, newPath); }
     catch (error) { new Notice("Map not updated for rename: " + String(error)); return; }
-    await this.transition(async (history, read, write) => {
-      const next = retargetMapForRename(history.present, oldPath, newPath);
-      if (next === null) return history;
-      if (await read() !== history.present) throw new Error("Map changed on disk; reload before editing");
-      await write(next);
-      return recordLegacyState(history, next);
-    });
+    if (next === null || this.controller.session?.history.present !== present) return;
+    await this.controller.replaceText(next);
   }
 
   /** Public entry points for palette commands. */
   async openMapFile(file: TFile): Promise<void> { await this.openLegacy(file); }
-  undo(): void { if (this.history && canUndo(this.history)) void this.transition(undoLegacy); }
-  redo(): void { if (this.history && canRedo(this.history)) void this.transition(redoLegacy); }
+  undo(): void { void this.controller.undo(); }
+  redo(): void { void this.controller.redo(); }
+  /** Applies edits as one guarded, undoable write. Resolves false on conflict/failure (map re-synced from disk). */
+  async applyEdits(edits: readonly LegacyEdit[]): Promise<boolean> { return this.controller.edit(edits); }
+  currentDocument(): LegacyDocument | null { return this.legacy; }
+  /** Fits the open map into the view (palette command). */
+  fitMap(): void {
+    if (!this.legacy) return;
+    const el = this.contentEl.querySelector<HTMLElement>(".vam2-canvas-viewport");
+    this.view = fitToNodes(visibleNodes(this.legacy.map.nodes), el?.clientWidth || this.contentEl.clientWidth, el?.clientHeight || this.contentEl.clientHeight);
+    this.render();
+  }
+  /** Focuses the "new topic" title field (palette command). */
+  focusNewTopic(): boolean {
+    const input = this.contentEl.querySelector<HTMLInputElement>(".vam2-new-topic-title");
+    if (!input) return false;
+    input.focus();
+    return true;
+  }
+
+  private vault() { return this.app.vault; }
+  private mapFile(): TFile {
+    const file = this.legacyPath ? this.app.vault.getAbstractFileByPath(this.legacyPath) : null;
+    if (!(file instanceof TFile)) throw new Error("Map file no longer exists");
+    return file;
+  }
+  /** DATA-02/03: create-only, read-back-verified backups in the vault. */
+  private backupStore(): BackupStore {
+    return {
+      exists: path => this.app.vault.getAbstractFileByPath(path) !== null,
+      create: async (path, text) => { await this.app.vault.create(path, text); new Notice("Backup saved: " + path); },
+      read: async path => { const f = this.app.vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("Backup missing: " + path); return this.app.vault.read(f); },
+    };
+  }
+  /** Adopts a new snapshot from the controller (write, undo/redo, external reload). */
+  private adopt(text: string): void {
+    try { this.legacy = readLegacyMap(text); }
+    catch (error) { new Notice("Map.md is not valid: " + String(error)); }
+    this.render();
+  }
 
   private closeLegacy(): void {
-    this.legacy = null; this.legacyPath = null; this.history = null; this.backedUp = null; this.view = sanitizeViewport(undefined); this.render();
+    this.controller.close();
+    this.legacy = null; this.legacyPath = null; this.view = sanitizeViewport(undefined); this.render();
   }
 
   /** Writes a standalone HTML copy next to Map.md. Create-only: never overwrites an existing file. */
@@ -91,19 +132,12 @@ class MapView extends ItemView {
     }
   }
 
-  /** Our own writes are ignored; any other change to the open Map.md resets history to disk. */
+  /** Our own writes are ignored by the controller; any other change to the open Map.md resets history to disk. */
   private async onExternalModify(file: TAbstractFile): Promise<void> {
-    if (this.saving || !(file instanceof TFile) || file.path !== this.legacyPath || !this.history) return;
+    if (!(file instanceof TFile) || file.path !== this.legacyPath || !this.controller.session) return;
     const disk = await this.app.vault.read(file);
-    if (this.saving || file.path !== this.legacyPath || !this.history) return;
-    const result = reconcileExternal(this.history, disk);
-    if (result.kind === "unchanged") return;
-    if (result.kind === "invalid") { new Notice("Map.md changed externally and is not valid; edits are blocked until fixed: " + result.error); return; }
-    this.history = result.history;
-    this.backedUp = null; // back up the externally changed state too before our next write
-    this.legacy = readLegacyMap(result.history.present);
-    new Notice("Map.md changed outside VAM; reloaded (undo history cleared)");
-    this.render();
+    if (file.path !== this.legacyPath) return;
+    this.controller.onExternalModify(disk);
   }
 
   private async openLegacy(file: TFile): Promise<void> {
@@ -113,63 +147,26 @@ class MapView extends ItemView {
       this.legacy = legacy;
       if (this.legacyPath !== file.path) this.view = sanitizeViewport(legacy.map.viewport);
       this.legacyPath = file.path;
-      this.history = createLegacyHistory(content);
+      this.controller.open(file.path, content);
       this.render();
     } catch (error) {
       new Notice("Cannot open legacy map: " + String(error));
     }
   }
 
-  private async editLegacy(edit: LegacyEdit): Promise<void> {
-    await this.transition((history, read, write) => applyLegacyEdit(history, read, write, edit));
-  }
-
-  /** Runs one guarded history transition; never writes if the vault copy changed meanwhile. */
-  private async transition(step: (history: LegacyHistory, read: ReadText, write: WriteText) => Promise<LegacyHistory>): Promise<void> {
-    if (!this.legacyPath || !this.history || this.saving) return;
-    const file = this.app.vault.getAbstractFileByPath(this.legacyPath);
-    if (!(file instanceof TFile)) { new Notice("Map file no longer exists"); return; }
-    this.saving = true;
-    let failed = false;
-    try {
-      const expected = this.history.present;
-      if (this.backedUp !== file.path) {
-        // DATA-02/03: create-only, read-back-verified backup before the first write of the session.
-        const vault = this.app.vault;
-        const backup = await ensureBackup(file.path, expected, {
-          exists: path => vault.getAbstractFileByPath(path) !== null,
-          create: async (path, text) => { await vault.create(path, text); },
-          read: async path => { const f = vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("Backup missing: " + path); return vault.read(f); },
-        }, () => new Date());
-        this.backedUp = file.path;
-        new Notice("Backup saved: " + backup);
-      }
-      // Atomic compare-and-swap under the vault write lock; never clobbers concurrent edits.
-      const write = async (text: string): Promise<void> => { await this.app.vault.process(file, compareAndSwap(expected, text)); };
-      this.history = await step(this.history, () => this.app.vault.read(file), write);
-      this.legacy = readLegacyMap(this.history.present);
-      this.render();
-    } catch (error) {
-      new Notice("Map not saved: " + String(error));
-      failed = true;
-    } finally {
-      this.saving = false;
-    }
-    // A concurrent external modify event may have been skipped while saving; re-sync from disk.
-    if (failed) await this.onExternalModify(file);
+  private async editLegacy(edit: LegacyEdit): Promise<boolean> {
+    return this.controller.edit([edit]);
   }
 
   /** Creates a new note (create-only), then links it into the map. A failed link never deletes the note. */
   private async createTopic(title: string, parentId: string | null): Promise<void> {
-    if (!this.legacy || this.saving) return;
+    if (!this.legacy || this.controller.busy) return;
     let plan;
     try {
       plan = planNewTopicNote(this.legacy, parentId, title, path => this.app.vault.getAbstractFileByPath(path) !== null, () => crypto.randomUUID(), this.legacyPath?.includes("/") ? this.legacyPath.replace(/\/[^/]*$/, "") : "");
       await this.app.vault.create(plan.path, plan.content);
     } catch (error) { new Notice("Topic not created: " + String(error)); return; }
-    const before = this.history?.present;
-    await this.editLegacy(plan.edit);
-    if (this.history?.present === before) new Notice("Note " + plan.path + " was created but could not be linked to the map; it was kept.");
+    if (!await this.editLegacy(plan.edit)) new Notice("Note " + plan.path + " was created but could not be linked to the map; it was kept.");
   }
 
   /** Restores the newest verified backup of this map as one undoable step; refused if the disk moved on. */
@@ -181,12 +178,7 @@ class MapView extends ItemView {
     if (!(latest instanceof TFile)) { new Notice("No backup found for this map"); return; }
     if (!window.confirm("Replace Map.md with backup " + latest.path + "? This can be undone.")) return;
     const backupText = await this.app.vault.read(latest);
-    await this.transition(async (history, read, write) => {
-      const plan = planRestore(backupText, await read(), history.present);
-      if (!plan.ok) throw new Error(plan.reason);
-      await write(plan.next);
-      return recordLegacyState(history, plan.next);
-    });
+    await this.controller.restore(backupText);
   }
 
   /** Interactive pan/zoom canvas. Drag or arrow-key moves persist via the guarded history (undoable). */
@@ -351,8 +343,8 @@ class MapView extends ItemView {
       const target = event.target as HTMLElement;
       const editingText = target.matches("input, textarea, select, [contenteditable='true']");
       const action = mapKeyAction({ key: event.key, mod: event.ctrlKey || event.metaKey, shift: event.shiftKey, editingText });
-      if (action === "undo" && this.history && canUndo(this.history)) { event.preventDefault(); void this.transition(undoLegacy); }
-      else if (action === "redo" && this.history && canRedo(this.history)) { event.preventDefault(); void this.transition(redoLegacy); }
+      if (action === "undo" && this.controller.canUndo()) { event.preventDefault(); void this.controller.undo(); }
+      else if (action === "redo" && this.controller.canRedo()) { event.preventDefault(); void this.controller.redo(); }
     });
     root.createEl("h2", { text: "VAM 2.0 · Experimental" });
     root.createEl("p", { text: "Legacy maps are loaded without migration. Changes require confirmation and reject concurrent edits.", cls: "vam2-muted" });
@@ -374,11 +366,11 @@ class MapView extends ItemView {
       });
       const historyRow = root.createDiv({ cls: "vam2-title-editor" });
       const undoButton = historyRow.createEl("button", { text: "Undo" });
-      undoButton.disabled = !this.history || !canUndo(this.history);
-      undoButton.addEventListener("click", () => { void this.transition(undoLegacy); });
+      undoButton.disabled = !this.controller.canUndo();
+      undoButton.addEventListener("click", () => { void this.controller.undo(); });
       const redoButton = historyRow.createEl("button", { text: "Redo" });
-      redoButton.disabled = !this.history || !canRedo(this.history);
-      redoButton.addEventListener("click", () => { void this.transition(redoLegacy); });
+      redoButton.disabled = !this.controller.canRedo();
+      redoButton.addEventListener("click", () => { void this.controller.redo(); });
       const titleRow = root.createDiv({ cls: "vam2-title-editor" });
       const titleInput = titleRow.createEl("input", { type: "text", value: this.legacy.map.title });
       titleRow.createEl("button", { text: "Rename map" }).addEventListener("click", () => {
@@ -400,7 +392,7 @@ class MapView extends ItemView {
         void this.editLegacy({ type: "add-node", id: crypto.randomUUID(), path: notePicker.value, parentId: null, x: at.x, y: at.y });
       });
       const newRow = root.createDiv({ cls: "vam2-title-editor" });
-      const newTitle = newRow.createEl("input", { type: "text", attr: { placeholder: "New topic title", "aria-label": "New topic title" } });
+      const newTitle = newRow.createEl("input", { type: "text", cls: "vam2-new-topic-title", attr: { placeholder: "New topic title", "aria-label": "New topic title" } });
       const newParent = newRow.createEl("select", { attr: { "aria-label": "Parent for new topic" } });
       newParent.createEl("option", { text: "Root", value: "" });
       for (const node of this.legacy.map.nodes) newParent.createEl("option", { text: topicLabel(node), value: node.id });
@@ -439,6 +431,10 @@ export default class Vam2Plugin extends Plugin {
     this.addCommand({ id: "create-map", name: "Create new map", callback: () => { void this.createMap(); } });
     this.addCommand({ id: "undo-map-edit", name: "Undo map edit", callback: () => { this.mapView()?.undo(); } });
     this.addCommand({ id: "redo-map-edit", name: "Redo map edit", callback: () => { this.mapView()?.redo(); } });
+    this.addCommand({ id: "fit-map", name: "Fit map", callback: () => { this.mapView()?.fitMap(); } });
+    this.addCommand({ id: "create-topic-note", name: "Create topic note", callback: () => {
+      if (!this.mapView()?.focusNewTopic()) new Notice("Open a map first to create a topic note");
+    } });
   }
   private mapView(): MapView | null {
     const view = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0]?.view;
