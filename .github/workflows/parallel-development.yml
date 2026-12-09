@@ -79,6 +79,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/spec"
           claude -p "$(git show "$GITHUB_SHA:docs/AUTODEV.md")
 
+          Release acceptance gate:
+          $(git show "$GITHUB_SHA:docs/RELEASE-ACCEPTANCE.md")
+
           Act as technical planner, not a developer. Inspect docs/PARITY.md, docs/ARCHITECTURE.md, src and tests. Output a concise Markdown technical spec only. Include Objective, Scope, Constraints, Acceptance Criteria and Dependencies. Give each lane (canvas, research, writing, compatibility) a distinct feasible vertical slice, exact file boundaries, interface signatures and integration requirements. Preserve existing APIs or specify backward-compatible extensions. Do not claim parity without evidence. Prioritize fixing data-loss risks and failed tests. Do not modify files or call external APIs." --max-turns 15 --max-budget-usd "$PLANNER_BUDGET" --allowedTools "Read,Glob,Grep" > "$RUNNER_TEMP/spec/TECH-SPEC.md"
           test -s "$RUNNER_TEMP/spec/TECH-SPEC.md"
           git diff --exit-code HEAD --
@@ -184,6 +187,9 @@ jobs:
           before=$(git rev-parse HEAD)
           claude -p "$(git show "$GITHUB_SHA:docs/AUTODEV.md")
 
+          Release acceptance gate:
+          $(git show "$GITHUB_SHA:docs/RELEASE-ACCEPTANCE.md")
+
           Shared technical specification:
           $(cat "$RUNNER_TEMP/spec/TECH-SPEC.md")
 
@@ -197,6 +203,15 @@ jobs:
           npm run check
           npm test
           npm run build
+          mkdir -p "$RUNNER_TEMP/acceptance"
+          cp "$RUNNER_TEMP/spec/TECH-SPEC.md" "$RUNNER_TEMP/acceptance/"
+          cp docs/PARITY.md "$RUNNER_TEMP/acceptance/"
+          git rev-parse HEAD > "$RUNNER_TEMP/acceptance/candidate-sha.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-evidence
+          path: ${{ runner.temp }}/acceptance/
+          if-no-files-found: error
       - name: Publish verified integration branch
         env:
           GH_TOKEN: ${{ github.token }}
