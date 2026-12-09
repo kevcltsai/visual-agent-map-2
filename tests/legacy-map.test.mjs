@@ -33,7 +33,7 @@ test("reject cyclic and ambiguous documents", () => {
 });
 
 test("upstream map without viewport receives non-destructive in-memory default", () => {
-  const original = fixture("taiwan-travel").replace(/,?\s*"viewport": \{[^}]+\},?/, ",");
+  const original = fixture("taiwan-travel").replace(/\s*"viewport": \{[^}]+\},/, "");
   const result = readLegacyMap(original);
   assert.deepEqual(JSON.parse(JSON.stringify(result.map.viewport)), { x: 40, y: 40, zoom: 1 });
   assert.equal(result.original, original);
