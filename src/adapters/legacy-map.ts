@@ -8,6 +8,11 @@ export interface LegacyMap {
   [key: string]: unknown;
 }
 export interface LegacyDocument { readonly original: string; readonly map: LegacyMap; }
+/** Display label for a node: note basename without a trailing .md, falling back to the id. */
+export function topicLabel(node: Pick<LegacyNode, "id" | "path">): string {
+  const base = node.path.split("/").pop() ?? "";
+  return base.replace(/\.md$/i, "").trim() || node.id;
+}
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

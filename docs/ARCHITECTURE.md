@@ -17,3 +17,6 @@ No compatibility claims, persistent storage, AI calls, migration, canvas renderi
 
 ## Next vertical slice
 Read-only legacy Map.md fixture parser, golden compatibility tests, and explicit schema evolution. Never write to a legacy workspace until migration is reversible and verified.
+
+## Undo/redo (application layer)
+`src/application/legacy-history.ts` keeps an in-memory stack of full Map.md snapshots written by this session. Every edit, undo and redo is a compare-before-write: the vault text must equal the current snapshot, otherwise the transition is refused and nothing is written. Undo therefore never reverts edits made elsewhere (other devices, the Markdown editor, other plugins). Snapshots are validated with the legacy reader before writing. History is bounded (default 100) and discarded when the map is reopened or reloaded. Removing a node and undoing restores its descendants; note files are never touched.
