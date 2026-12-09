@@ -144,3 +144,40 @@ for (const [name, oldPath, newPath] of [
     }
   });
 }
+
+test("DATA-03 mayReference prefilter has no false negatives on fixtures (spaces, CJK, escapes)", () => {
+  for (const name of ["sharing", "legacy-aim", "taiwan-travel", "synthetic-hidden-hypothesis"]) {
+    const text = fixture(name);
+    const doc = L.readLegacyMap(text);
+    for (const n of doc.map.nodes) {
+      assert.ok(R.mayReference(text, n.path), `${name} ${n.path}`);
+      const folder = n.path.split("/").slice(0, -1).join("/");
+      if (folder) assert.ok(R.mayReference(text, folder));
+    }
+    assert.equal(R.mayReference(text, "Nowhere/at all.md"), false);
+  }
+  // JSON-escaped paths are still detected
+  const esc = '```agent-map\n{"nodes":[{"path":"A\\u0020B/x.md"}]}\n```';
+  assert.equal(R.mayReference(esc, "A B/x.md"), true);
+  assert.equal(R.mayReference('"path": "Q\\"uote/x.md"', 'Q"uote/x.md'), true);
+  assert.equal(R.mayReference("anything", ""), false);
+});
+
+test("DATA-03 prefilter skips non-referencing maps; maxFiles and yield options", async () => {
+  const share = fixture("sharing");
+  const files = { "A.md": fixture("taiwan-travel"), "B.md": share, "C.md": share, "N.md": "plain note" };
+  const v = fakeVault(files);
+  let yields = 0;
+  const res = plain(await R.repairClosedMaps(v, `${SHARE}/Root.md`, `${SHARE}/Root2.md`, new Set(), { yieldEvery: 2, yieldFn: async () => { yields++; } }));
+  assert.deepEqual(res.repaired, ["B.md", "C.md"]);
+  assert.equal(res.unscanned, undefined);
+  assert.equal(yields, 2);
+  assert.equal(v.disk.get("A.md"), files["A.md"]);
+  assert.deepEqual(v.log.filter(l => l[0] === "process").map(l => l[1]), ["B.md", "C.md"]);
+
+  const v2 = fakeVault(files);
+  const capped = plain(await R.repairClosedMaps(v2, `${SHARE}/Root.md`, `${SHARE}/Root2.md`, new Set(), { maxFiles: 2, yieldFn: async () => { throw new Error("x"); }, yieldEvery: 1 }));
+  assert.deepEqual(capped.repaired, ["B.md"]);
+  assert.deepEqual(capped.unscanned, ["C.md", "N.md"]);
+  assert.equal(v2.disk.get("C.md"), share);
+});

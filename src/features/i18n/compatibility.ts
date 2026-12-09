@@ -16,6 +16,10 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "compatibility.map.placeholder": "Search maps by title or path",
     "compatibility.map.none": "No maps found in this vault",
     "compatibility.map.legacy": "{title} (VAM 1.x)",
+    "compatibility.report.command": "Workspace report",
+    "compatibility.report.failed": "Could not build the workspace report",
+    "compatibility.report.summary": "{maps} maps · {broken} broken note links · {invalid} invalid maps · {backups} backups",
+    "compatibility.report.readOnly": "Broken links are listed only; nothing was changed",
   },
   "zh-TW": {
     "compatibility.backup.noMap": "請先開啟地圖再還原備份",
@@ -33,6 +37,10 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "compatibility.map.placeholder": "依標題或路徑搜尋地圖",
     "compatibility.map.none": "此保險庫中沒有地圖",
     "compatibility.map.legacy": "{title}（VAM 1.x）",
+    "compatibility.report.command": "工作區報告",
+    "compatibility.report.failed": "無法建立工作區報告",
+    "compatibility.report.summary": "{maps} 張地圖 · {broken} 個失效筆記連結 · {invalid} 張無效地圖 · {backups} 份備份",
+    "compatibility.report.readOnly": "僅列出失效連結；未變更任何內容",
   },
   "zh-CN": {
     "compatibility.backup.noMap": "请先打开地图再还原备份",
@@ -50,6 +58,10 @@ export const messages: Record<"en" | "zh-TW" | "zh-CN", Record<string, string>> 
     "compatibility.map.placeholder": "按标题或路径搜索地图",
     "compatibility.map.none": "此库中没有地图",
     "compatibility.map.legacy": "{title}（VAM 1.x）",
+    "compatibility.report.command": "工作区报告",
+    "compatibility.report.failed": "无法生成工作区报告",
+    "compatibility.report.summary": "{maps} 张地图 · {broken} 个失效笔记链接 · {invalid} 张无效地图 · {backups} 份备份",
+    "compatibility.report.readOnly": "仅列出失效链接；未更改任何内容",
   },
 };
 
