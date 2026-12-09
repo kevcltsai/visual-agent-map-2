@@ -13,7 +13,7 @@ git config user.email 'vam2-autodev[bot]@users.noreply.github.com'
 # Check the complete change set, including commits made by an agent.
 validate_scope() {
   git merge-base --is-ancestor "$BASE_SHA" HEAD
-  git diff --name-only -z "$BASE_SHA" -- | while IFS= read -r -d '' path; do
+  git diff --no-renames --name-only -z "$BASE_SHA" -- | while IFS= read -r -d '' path; do
     case "$LANE:$path" in
       canvas:src/main.ts|canvas:styles.css|canvas:src/features/canvas/*|canvas:src/domain/*|canvas:tests/canvas-*|canvas:tests/domain-*) ;;
       research:src/features/research/*|research:src/features/agents/*|research:tests/research-*|research:tests/agents-*) ;;
