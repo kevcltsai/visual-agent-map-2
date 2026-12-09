@@ -43,9 +43,40 @@ class MapView extends ItemView {
     if (this.legacy) {
       root.createEl("h3", { text: this.legacy.map.title });
       root.createEl("p", { text: this.legacy.map.nodes.length + " topics · read only" });
-      const list = root.createEl("ul");
-      for (const node of this.legacy.map.nodes) {
-        list.createEl("li", { text: node.id + " · " + node.path });
+      const viewport = root.createDiv({ cls: "vam2-canvas-viewport" });
+      const canvas = viewport.createDiv({ cls: "vam2-canvas" });
+      const nodes = this.legacy.map.nodes;
+      const minX = Math.min(0, ...nodes.map(node => node.x));
+      const minY = Math.min(0, ...nodes.map(node => node.y));
+      const maxX = Math.max(500, ...nodes.map(node => node.x + 240));
+      const maxY = Math.max(350, ...nodes.map(node => node.y + 100));
+      canvas.style.width = (maxX - minX + 80) + "px";
+      canvas.style.height = (maxY - minY + 80) + "px";
+      const byId = new Map(nodes.map(node => [node.id, node]));
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "vam2-connections");
+      svg.setAttribute("width", String(maxX - minX + 80));
+      svg.setAttribute("height", String(maxY - minY + 80));
+      for (const node of nodes) {
+        const parent = node.parentId ? byId.get(node.parentId) : undefined;
+        if (!parent) continue;
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        const x1 = parent.x - minX + 280, y1 = parent.y - minY + 70;
+        const x2 = node.x - minX + 40, y2 = node.y - minY + 70;
+        const mid = (x1 + x2) / 2;
+        line.setAttribute("d", "M " + x1 + " " + y1 + " C " + mid + " " + y1 + ", " + mid + " " + y2 + ", " + x2 + " " + y2);
+        line.setAttribute("fill", "none");
+        line.setAttribute("stroke", "currentColor");
+        line.setAttribute("stroke-width", "2");
+        svg.appendChild(line);
+      }
+      canvas.appendChild(svg);
+      for (const node of nodes) {
+        const card = canvas.createDiv({ cls: "vam2-topic-card" });
+        card.style.left = (node.x - minX + 40) + "px";
+        card.style.top = (node.y - minY + 40) + "px";
+        card.createEl("strong", { text: node.path.split("/").pop()?.replace(/\\.md$/i, "") || node.id });
+        card.createEl("small", { text: node.id });
       }
       root.createEl("button", { text: "Close preview" }).addEventListener("click", () => {
         this.legacy = null; this.legacyPath = null; this.render();
