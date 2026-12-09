@@ -29,3 +29,10 @@ test("guarded writes commit a valid edit", async () => {
   await guardedLegacyWrite(async () => saved, async next => { saved = next; }, fixture, { type: "collapse", id: "rich", collapsed: true });
   assert.match(saved, /"collapsed": true/);
 });
+
+test("rename preserves unrelated markdown and rejects empty titles", () => {
+  const renamed = patchLegacyMap(fixture, { type: "rename-map", title: "Updated map" });
+  assert.match(renamed, /"title": "Updated map"/);
+  assert.ok(renamed.startsWith("---\nvisual-agent-map: true"));
+  assert.throws(() => patchLegacyMap(fixture, { type: "rename-map", title: " " }), /Invalid map title/);
+});
