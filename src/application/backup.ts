@@ -60,3 +60,30 @@ export function planRestore(backupText: string, currentDisk: string, expectedCur
   if (currentDisk !== expectedCurrent) return { ok: false, reason: "Map changed since it was opened; reload before restoring" };
   return { ok: true, next: backupText };
 }
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Lists backups of `mapPath` among `allPaths`, newest first. Only exact
+ * `<Map>.vam-backup-<YYYY-MM-DDTHH-MM-SS-mmmZ>[-n].md` siblings match; lookalikes
+ * (other maps, other folders, edited stamps) are ignored. Collision suffixes sort after
+ * the unsuffixed backup of the same instant (higher suffix = later).
+ */
+export function listBackups(mapPath: string, allPaths: readonly string[]): string[] {
+  const trimmed = mapPath.trim();
+  if (!trimmed || trimmed.endsWith("/")) return [];
+  const base = trimmed.replace(/\.md$/i, "");
+  const pattern = new RegExp(`^${escapeRegExp(base)}\\.vam-backup-(\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z)(?:-(\\d+))?\\.md$`);
+  const found: { path: string; stamp: string; n: number }[] = [];
+  for (const path of new Set(allPaths)) {
+    const match = pattern.exec(path);
+    if (!match) continue;
+    const n = match[2] === undefined ? 1 : Number(match[2]);
+    if (match[2] !== undefined && n < 2) continue;
+    found.push({ path, stamp: match[1], n });
+  }
+  found.sort((a, b) => (a.stamp === b.stamp ? b.n - a.n : a.stamp < b.stamp ? 1 : -1));
+  return found.map(entry => entry.path);
+}
