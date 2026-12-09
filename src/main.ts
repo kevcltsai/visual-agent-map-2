@@ -1,4 +1,4 @@
-import { Plugin, ItemView, WorkspaceLeaf, Notice, TFile, TAbstractFile } from "obsidian";
+import { App, Plugin, ItemView, WorkspaceLeaf, Notice, TFile, TAbstractFile } from "obsidian";
 import { createMap, applyCommand, type TopicMap } from "./domain/map";
 import { readLegacyMap, topicLabel, type LegacyDocument, type LegacyNode } from "./adapters/legacy-map";
 import { beginDrag, descendantCount, edgesFor, finishDrag, fitToNodes, nudge, pan, placeNewNode, sanitizeViewport, updateDrag, visibleNodes, zoomAt, type Viewport } from "./features/canvas/canvas-model";
@@ -6,6 +6,7 @@ import { type LegacyEdit } from "./adapters/legacy-edit";
 import { freeExportPath, legacyToTopicMap } from "./adapters/legacy-topic-map";
 import { exportMapToHtml } from "./features/export/html-export";
 import { listBackups, type BackupStore } from "./application/backup";
+import { repairClosedMaps } from "./application/rename-repair";
 import { defaultOutline } from "./features/writing/outline";
 import { renderBook } from "./features/writing/book-session";
 import { mapKeyAction, planNewTopicNote } from "./features/canvas/map-actions";
@@ -84,13 +85,9 @@ class MapView extends ItemView {
     return file;
   }
   /** DATA-02/03: create-only, read-back-verified backups in the vault. */
-  private backupStore(): BackupStore {
-    return {
-      exists: path => this.app.vault.getAbstractFileByPath(path) !== null,
-      create: async (path, text) => { await this.app.vault.create(path, text); new Notice("Backup saved: " + path); },
-      read: async path => { const f = this.app.vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("Backup missing: " + path); return this.app.vault.read(f); },
-    };
-  }
+  private backupStore(): BackupStore { return vaultBackupStore(this.app); }
+  /** Path of the map currently open in this view (handled by the view's own rename-follow). */
+  openMapPath(): string | null { return this.legacyPath ?? null; }
   /** Adopts a new snapshot from the controller (write, undo/redo, external reload). */
   private adopt(text: string): void {
     try { this.legacy = readLegacyMap(text); }
@@ -423,8 +420,42 @@ class MapView extends ItemView {
   }
 }
 
+/** DATA-02/03: create-only, read-back-verified backups in the vault. */
+function vaultBackupStore(app: App): BackupStore {
+  return {
+    exists: path => app.vault.getAbstractFileByPath(path) !== null,
+    create: async (path, text) => { await app.vault.create(path, text); new Notice("Backup saved: " + path); },
+    read: async path => { const f = app.vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("Backup missing: " + path); return app.vault.read(f); },
+  };
+}
+
 export default class Vam2Plugin extends Plugin {
+  /** Rename repairs run strictly one after another so two renames never race on the same map. */
+  private repairQueue: Promise<void> = Promise.resolve();
+  /** DATA-03: retarget node paths in maps that are not open when a note or folder is renamed. */
+  private queueClosedMapRepair(oldPath: string, newPath: string): void {
+    this.repairQueue = this.repairQueue.then(async () => {
+      const skip = new Set<string>();
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+        const open = leaf.view instanceof MapView ? leaf.view.openMapPath() : null;
+        if (open) skip.add(open);
+      }
+      const vault = this.app.vault;
+      const result = await repairClosedMaps({
+        list: async () => vault.getMarkdownFiles().map(f => f.path),
+        read: async path => { const f = vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("missing"); return vault.cachedRead(f); },
+        process: async (path, fn) => { const f = vault.getAbstractFileByPath(path); if (!(f instanceof TFile)) throw new Error("missing: " + path); await vault.process(f, fn); },
+        backups: vaultBackupStore(this.app),
+        now: () => new Date(),
+      }, oldPath, newPath, skip);
+      if (result.repaired.length) new Notice("Updated links in " + result.repaired.length + " map(s) after rename");
+      if (result.conflicts.length) new Notice("Could not update map(s) after rename (not retried): " + result.conflicts.join(", "), 10000);
+    }).catch(error => { new Notice("Map rename repair failed: " + String(error)); });
+  }
   async onload(): Promise<void> {
+    this.app.workspace.onLayoutReady(() => {
+      this.registerEvent(this.app.vault.on("rename", (file, oldPath) => { this.queueClosedMapRepair(oldPath, file.path); }));
+    });
     this.registerView(VIEW_TYPE, leaf => new MapView(leaf));
     this.addRibbonIcon("network", "Open VAM 2.0", () => { void this.activateView(); });
     this.addCommand({ id: "open-map", name: "Open experimental map", callback: () => { void this.activateView(); } });

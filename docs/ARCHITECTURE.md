@@ -30,3 +30,8 @@ Domain-only features (export, research, picture book, images) consume `TopicMap`
 - `application/legacy-history.ts` `applyLegacyEdits`: one all-or-nothing undo entry for a multi-node batch (e.g. AI expansion), built on `patchLegacyMapBatch`.
 - `features/canvas/map-actions.ts`: pure planning for new topic notes (create-only paths) and key bindings. The view creates the note before linking it, and never deletes it on failure.
 - `features/agents/cli-provider.ts`: `ProcessRunner` port (argv array, abort signal). The Node `child_process` adapter belongs in `src/adapters/obsidian/` and isn't written yet.
+
+## Single Map.md write path (2026-12-09 wave)
+`MapSession` (`src/application/map-session.ts`), wrapped by `createViewController` (`src/features/canvas/view-controller.ts`), is now the **only** write path for an open map: verified backup before the first write → compare-and-swap → undo history. `src/main.ts` no longer contains its own backup/compare-before-write logic; edits, undo/redo, restore and rename-follow all go through the controller. External modifications drop undo history; a conflict refuses the write and resyncs from disk.
+
+Maps that are **not** open are repaired on vault rename by `repairClosedMaps` (`src/application/rename-repair.ts`), invoked from `Vam2Plugin` through a serialized queue. It also takes a verified backup first and writes via `vault.process` with a compare-and-swap check; open maps are skipped (handled by their view). Neither path ever writes or deletes note files.
