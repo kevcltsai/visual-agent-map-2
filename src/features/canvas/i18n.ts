@@ -113,6 +113,13 @@ const en = {
   "canvas.search.none": "No matching topics",
   "canvas.search.results": "{count} matching topics",
   "canvas.search.noMap": "Open a map first to search it",
+  "canvas.command.pickMap": "Open map from vault…",
+  "canvas.command.searchMap": "Search topics in current map…",
+  "canvas.picker.placeholder": "Type to find a map",
+  "canvas.picker.empty": "No VAM maps found in this vault",
+  "canvas.picker.loadFailed": "Could not list maps: {error}",
+  "canvas.picker.openFailed": "Could not open {path}: {error}",
+  "canvas.search.focusFailed": "Topic {label} is not visible in the map",
 } as const;
 
 type CanvasKey = keyof typeof en;
@@ -173,6 +180,13 @@ const zhTW: Record<CanvasKey, string> = {
   "canvas.search.none": "沒有符合的主題",
   "canvas.search.results": "{count} 個符合的主題",
   "canvas.search.noMap": "請先開啟心智圖再搜尋",
+  "canvas.command.pickMap": "從保險庫開啟心智圖…",
+  "canvas.command.searchMap": "在目前心智圖中搜尋主題…",
+  "canvas.picker.placeholder": "輸入以尋找心智圖",
+  "canvas.picker.empty": "此保險庫中沒有 VAM 心智圖",
+  "canvas.picker.loadFailed": "無法列出心智圖：{error}",
+  "canvas.picker.openFailed": "無法開啟 {path}：{error}",
+  "canvas.search.focusFailed": "主題 {label} 在心智圖中不可見",
 };
 
 const zhCN: Record<CanvasKey, string> = {
@@ -231,6 +245,13 @@ const zhCN: Record<CanvasKey, string> = {
   "canvas.search.none": "没有匹配的主题",
   "canvas.search.results": "{count} 个匹配的主题",
   "canvas.search.noMap": "请先打开思维导图再搜索",
+  "canvas.command.pickMap": "从仓库打开思维导图…",
+  "canvas.command.searchMap": "在当前思维导图中搜索主题…",
+  "canvas.picker.placeholder": "输入以查找思维导图",
+  "canvas.picker.empty": "此仓库中没有 VAM 思维导图",
+  "canvas.picker.loadFailed": "无法列出思维导图：{error}",
+  "canvas.picker.openFailed": "无法打开 {path}：{error}",
+  "canvas.search.focusFailed": "主题 {label} 在思维导图中不可见",
 };
 
 export const messages: Record<Locale, Record<string, string>> = { en, "zh-TW": zhTW, "zh-CN": zhCN };
