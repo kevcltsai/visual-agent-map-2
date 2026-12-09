@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       base: ${{ steps.plan.outputs.base }}
+      recovery: ${{ steps.plan.outputs.recovery }}
       rounds: ${{ steps.plan.outputs.rounds }}
       lane_budget: ${{ steps.plan.outputs.lane_budget }}
       integration_budget: ${{ steps.plan.outputs.integration_budget }}
@@ -41,10 +42,24 @@ jobs:
           fi
           case "$REQUESTED_ROUNDS" in 1|2|4) ;; *) exit 1;; esac
           case "$REQUESTED_BUDGET" in 2|5|10) ;; *) exit 1;; esac
+          recovery=""
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && grep -Fxq 'RECOVER_RUN=48275462968' docs/AUTODEV-START; then
+            if [[ "$base" != "1f4baef816fbc51f2a20df47fda81efc6e5e0466" ]]; then
+              echo "::error::Recovery base no longer matches the failed wave. Stop for review."
+              exit 1
+            fi
+            recovery=48275462968
+          fi
+          echo "recovery=$recovery" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "rounds=$REQUESTED_ROUNDS" >> "$GITHUB_OUTPUT"
           echo "lane_budget=$(awk -v b="$REQUESTED_BUDGET" 'BEGIN {printf "%.2f", int(b*100*0.175)/100}')" >> "$GITHUB_OUTPUT"
-          echo "integration_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", r*(b-int(b*100*0.175)/100*4-b*0.10)}')" >> "$GITHUB_OUTPUT"
+          if [[ -n "$recovery" ]]; then
+            echo "integration_budget=2.50" >> "$GITHUB_OUTPUT"
+            echo "### Recovery: reuse four existing patches and specification; only integration is paid (USD 2.50 CLI cap)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "integration_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", r*(b-int(b*100*0.175)/100*4-b*0.10)}')" >> "$GITHUB_OUTPUT"
+          fi
           echo "planner_budget=$(awk -v b="$REQUESTED_BUDGET" -v r="$REQUESTED_ROUNDS" 'BEGIN {printf "%.2f", b*r*0.10}')" >> "$GITHUB_OUTPUT"
           echo "### Parallel plan: four lanes, one round, model invocation caps total USD 5" >> "$GITHUB_STEP_SUMMARY"
       - name: Reserve one US$5 wave before any paid calls
@@ -74,7 +89,7 @@ jobs:
           echo "reservation=$tag" >> "$GITHUB_OUTPUT"
           echo "### Budget reservation: $tag; reserved USD $(((used + 1) * 5))/100, unreserved USD $(((19 - used) * 5))" >> "$GITHUB_STEP_SUMMARY"
   plan-spec:
-    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
+    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != '' && needs.prepare.outputs.recovery == ''
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -111,7 +126,7 @@ jobs:
           path: ${{ runner.temp }}/spec/TECH-SPEC.md
           if-no-files-found: error
   develop:
-    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
+    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != '' && needs.prepare.outputs.recovery == ''
     needs: [prepare, plan-spec]
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -154,12 +169,51 @@ jobs:
           name: patch-${{ matrix.lane }}
           path: ${{ runner.temp }}/vam2-patch/
           if-no-files-found: error
+  recover-artifacts:
+    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != '' && needs.prepare.outputs.recovery == '48275462968'
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: patch-*
+          path: ${{ runner.temp }}/patches
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: 48275462968
+      - uses: actions/download-artifact@v4
+        with:
+          name: technical-spec
+          path: ${{ runner.temp }}/spec
+          github-token: ${{ github.token }}
+          run-id: 48275462968
+      - name: Validate expected artifact files
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for lane in canvas research writing compatibility; do
+            test -f "$RUNNER_TEMP/patches/$lane.patch"
+          done
+          test -s "$RUNNER_TEMP/spec/TECH-SPEC.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patch-recovered
+          path: ${{ runner.temp }}/patches/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: technical-spec
+          path: ${{ runner.temp }}/spec/TECH-SPEC.md
+          if-no-files-found: error
   integrate:
     outputs:
       decision: ${{ steps.decision.outputs.decision }}
       candidate: ${{ steps.decision.outputs.candidate }}
-    if: github.run_attempt == 1 && needs.prepare.outputs.reservation != ''
-    needs: [prepare, plan-spec, develop]
+    if: ${{ !cancelled() && github.run_attempt == 1 && needs.prepare.result == 'success' && needs.prepare.outputs.reservation != '' && ((needs.prepare.outputs.recovery == '' && needs.plan-spec.result == 'success' && needs.develop.result == 'success') || (needs.prepare.outputs.recovery == '48275462968' && needs.recover-artifacts.result == 'success')) }}
+    needs: [prepare, plan-spec, develop, recover-artifacts]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -205,6 +259,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           INTEGRATION_BUDGET: ${{ needs.prepare.outputs.integration_budget }}
+          BASE_SHA: ${{ needs.prepare.outputs.base }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -218,7 +273,10 @@ jobs:
           Shared technical specification:
           $(cat "$RUNNER_TEMP/spec/TECH-SPEC.md")
 
-          You are the integration engineer. Review all four lane changes, resolve API mismatches, wire usable features into the Obsidian view where safe, and fix regression failures. Update docs/PARITY.md with exact evidence, explicitly marking manual Obsidian checks unverified. Review undo/redo safety, especially concurrent reload and writes. Do not claim 100% unless every audited baseline workflow is implemented and verified; partial, missing, or unverified workflows count as incomplete. Modify only src/, tests/, styles.css and docs/PARITY.md, docs/ARCHITECTURE.md or docs/LEGACY-FORMAT.md. Do not change dependencies, CI, secrets, scripts, git history or push. Run full verification. Finally write one line to $RUNNER_TEMP/acceptance/continuation.txt: CONTINUE if additional implementation work remains; MANUAL if only manual acceptance remains; BLOCKED if a safety or dependency problem prevents useful progress. Never use MANUAL while implementation gaps remain. The controller will independently stop on no implementation progress." --max-turns 30 --max-budget-usd "$INTEGRATION_BUDGET" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
+          Changed lane files (inspect these first, not the entire repository):
+          $(git diff --stat "$BASE_SHA" HEAD)
+
+          You are the integration engineer. Review all four lane changes, resolve API mismatches, wire usable features into the Obsidian view where safe, and fix regression failures. Update docs/PARITY.md with exact evidence, explicitly marking manual Obsidian checks unverified. Review undo/redo safety, especially concurrent reload and writes. Do not claim 100% unless every audited baseline workflow is implemented and verified; partial, missing, or unverified workflows count as incomplete. Modify only src/, tests/, styles.css and docs/PARITY.md, docs/ARCHITECTURE.md or docs/LEGACY-FORMAT.md. Do not change dependencies, CI, secrets, scripts, git history or push. Prioritize required UI wiring and safety fixes before documentation. Keep the parity ledger concise and current; remove stale contradictions without dropping acceptance IDs. Do not spend tool turns re-reading unaffected modules or repeating full suites; the workflow runs all checks independently. Finally write one line to $RUNNER_TEMP/acceptance/continuation.txt: CONTINUE if additional implementation work remains; MANUAL if only manual acceptance remains; BLOCKED if a safety or dependency problem prevents useful progress. Never use MANUAL while implementation gaps remain. The controller will independently stop on no implementation progress." --max-turns 60 --max-budget-usd "$INTEGRATION_BUDGET" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep"
           git add -A
           git merge-base --is-ancestor "$before" HEAD
           git diff --no-renames --name-only -z "$before" -- | while IFS= read -r -d '' path; do
