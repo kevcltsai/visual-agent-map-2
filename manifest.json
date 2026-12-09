@@ -1,0 +1,9 @@
+{
+  "id": "visual-agent-map-2",
+  "name": "Visual Agent Map 2 (Experimental)",
+  "version": "0.1.0",
+  "minAppVersion": "1.13.7",
+  "description": "Experimental clean-architecture rebuild of Visual Agent Map.",
+  "author": "Kevin Tsai",
+  "isDesktopOnly": true
+}
